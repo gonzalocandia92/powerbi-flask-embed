@@ -47,7 +47,8 @@ class PersistedSourcesRule:
                 FINAL_REPORT_MISSING, "El informe estructurado no está disponible o no es legible.", run.status)
         if getattr(report, "origin", ORIGIN_ARTIFACT) != ORIGIN_ARTIFACT:
             return self._unavailable(run)  # legacy run: nothing persisted to point at
-        html = artifacts.get_html(run.id, persisted_only=True)  # never renders: a stored, intact copy or nothing
+        # never renders: a stored, intact copy of the revision the run presents (or of the original), or nothing
+        html = artifacts.get_presented_html(run.id, persisted_only=True)
         if html is None or html.artifact is None:
             return self._unavailable(run)
         return None

@@ -24,6 +24,7 @@
     coordination: 'Coordinando análisis',
     writing: 'Redactando informe',
     rendering: 'Generando presentación',
+    design: 'Diseñando presentación',
   });
   const stageLabel = stage => STAGE_LABELS[stage] || null;
 

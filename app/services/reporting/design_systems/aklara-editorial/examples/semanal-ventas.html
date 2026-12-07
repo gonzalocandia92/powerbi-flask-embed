@@ -1,0 +1,52 @@
+<div class="k-stack k-stack--tight">
+  <k-text ref="title" as="title"/>
+  <k-text ref="subtitle" as="subtitle"/>
+  <k-text ref="period" as="period"/>
+</div>
+<section class="k-band k-band--dark">
+  <div class="k-split k-split--wide-left k-split--center">
+    <div class="k-col">
+      <p class="k-kicker">La semana en una frase</p>
+      <k-text ref="hero.headline" as="display"/>
+      <k-text ref="hero.deck" as="deck"/>
+      <k-text ref="hero.metadata" as="chips"/>
+    </div>
+    <div class="k-col">
+      <k-metric ref="hero.highlight" variant="hero"/>
+    </div>
+  </div>
+</section>
+<k-text ref="hero.highlights" as="bullets"/>
+<div class="k-grid k-grid--4">
+  <k-metric ref="metric:ventas" variant="strip"/>
+  <k-metric ref="metric:ticket" variant="strip"/>
+  <k-metric ref="metric:ordenes" variant="strip"/>
+  <k-metric ref="metric:cobros" variant="strip"/>
+</div>
+<k-section ref="section:que_paso" layout="feature"/>
+<section class="k-panel k-panel--numbered">
+  <header class="k-heading">
+    <p class="k-kicker">Dónde</p>
+    <k-text ref="section:sucursales.title" as="h2"/>
+  </header>
+  <k-text ref="section:sucursales.summary" as="lede"/>
+  <div class="k-split k-split--wide-left">
+    <div class="k-col">
+      <k-block ref="section:sucursales.block:0"/>
+    </div>
+    <aside class="k-col k-col--rail">
+      <k-block ref="section:sucursales.secondary:0"/>
+    </aside>
+  </div>
+</section>
+<k-section ref="section:cobros"/>
+<section class="k-stack">
+  <k-text ref="attention.title" as="h2"/>
+  <div class="k-grid k-grid--3 k-grid--stretch">
+    <k-attention ref="attention:*"/>
+  </div>
+</section>
+<section class="k-stack k-stack--tight">
+  <k-text ref="methodology.title" as="h3"/>
+  <k-methodology ref="methodology"/>
+</section>

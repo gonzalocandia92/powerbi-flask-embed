@@ -20,7 +20,7 @@ PROVIDERS = {'anthropic', 'openai', 'deepseek'}
 GATEWAYS = {'direct', 'openrouter'}
 SCOPES = {'global', 'empresa', 'report'}
 ROLES = {'main_agent', 'query_rewriter', 'skill_selector', 'complexity_classifier', 'report_writer', 'report_coordinator',
-         'structure_planner'}
+         'structure_planner', 'report_designer'}
 STRATEGY_LABELS = {
     'model': 'Modelo', 'disabled': 'Deshabilitado', 'embeddings': 'Solo embeddings',
     'jev': 'Jev', 'jev_with_llm_fallback': 'Jev con fallback al selector actual',
@@ -37,6 +37,8 @@ COMPONENT_REGISTRY = {
     'report_coordinator': {'label': 'Coordinador de informes (Reporting V1.1)', 'strategies': ('disabled', 'model')},
     'structure_planner': {'label': 'Planificador de estructura de informes (Reporting V1.3)',
                           'strategies': ('disabled', 'model')},
+    'report_designer': {'label': 'Diseñador de informes con IA (presentación ai-html)',
+                        'strategies': ('disabled', 'model')},
 }
 CONFIGURABLE_COMPONENTS = set(COMPONENT_REGISTRY)
 COMPONENT_STRATEGIES = {role: set(meta['strategies']) for role, meta in COMPONENT_REGISTRY.items()}

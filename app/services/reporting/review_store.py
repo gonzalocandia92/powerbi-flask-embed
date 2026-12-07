@@ -135,6 +135,16 @@ class SqlReviewStore:
         current = self.get_review(existing.id) or existing
         return PreparationClaim(current, CLAIM_OWNED if taken else CLAIM_BUSY)
 
+    def renew_preparation(self, review_id: int, *, held_since: datetime, now: datetime) -> bool:
+        """Extend a lease the caller still holds (its draft unchanged since ``held_since``, no PDF pinned yet).
+
+        ``False`` = the lease was lost (taken over, pinned or the review left ``draft``): stop relying on it.
+        For work longer than one lease that must keep other preparers out ("Regenerar diseño").
+        """
+        return self._execute_one(update(ReportReview).where(
+            ReportReview.id == review_id, ReportReview.status == STATUS_DRAFT, ReportReview.pdf_artifact_id.is_(None),
+            ReportReview.updated_at == naive_utc(held_since)).values(updated_at=naive_utc(now)))
+
     def release_preparation(self, review_id: int) -> None:
         """Give the lease back so the next caller can prepare immediately (``updated_at`` far in the past)."""
         self._execute_one(update(ReportReview).where(

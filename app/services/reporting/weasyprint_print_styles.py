@@ -178,6 +178,38 @@ footer{margin-top:20px;padding-top:10px}
 .hero-stat-value{font-size:21pt !important;line-height:1.05;white-space:nowrap;overflow-wrap:normal;min-width:0}
 """),
     ),
+    PrintPolicy(
+        "design-system-narrow-figures",
+        "Design-system documents (ai-html, ``k-*`` classes) place metrics in 3- and 4-column grids, where the 18pt "
+        "figure of `compact-type-scale` wraps a 13-glyph value (`1.284.500.000`) onto two lines. A document cannot "
+        "override a policy (this stylesheet is a user stylesheet and its !important wins), so the narrow-cell sizes "
+        "live here. Matches only `k-grid--3/4`: html-v1..v4 output is unaffected.",
+        _important("""
+.k-grid--3 .metric-value,.k-grid--3 .card-value{font-size:15pt !important;overflow-wrap:normal}
+.k-grid--4 .metric-value,.k-grid--4 .card-value{font-size:13pt !important;overflow-wrap:normal}
+"""),
+    ),
+    PrintPolicy(
+        "design-system-column-charts",
+        "WeasyPrint does not shrink the `fr` bar track of `shrinkable-grid-tracks` enough in a column narrower than "
+        "the page: in a `k-split` half the value cell ends past the column (and past the panel border), and the "
+        "five-track ranking row overflows even a 60% column. Inside design-system columns and grid cells the bar "
+        "goes on its own line under label and value, which fits any width. Every cell is placed explicitly: "
+        "WeasyPrint misplaces auto-placed items next to placed ones. Matches only `k-col`/`k-grid`: html-v1..v4 "
+        "output is unaffected.",
+        _important("""
+.k-col .bar-row,.k-grid .bar-row{grid-template-columns:minmax(0,1fr) auto;gap:3px 10px}
+.k-col .bar-row>.bar-label,.k-grid .bar-row>.bar-label{grid-row:1;grid-column:1}
+.k-col .bar-row>.bar-value,.k-grid .bar-row>.bar-value{grid-row:1;grid-column:2}
+.k-col .bar-row>.bar-track,.k-grid .bar-row>.bar-track{grid-row:2;grid-column:1 / 3}
+.k-col .chart-ranking .bar-row,.k-grid .chart-ranking .bar-row{grid-template-columns:1.4rem minmax(0,1fr) auto auto}
+.k-col .chart-ranking .bar-row>.rank,.k-grid .chart-ranking .bar-row>.rank{grid-row:1;grid-column:1}
+.k-col .chart-ranking .bar-row>.bar-label,.k-grid .chart-ranking .bar-row>.bar-label{grid-row:1;grid-column:2}
+.k-col .chart-ranking .bar-row>.bar-value,.k-grid .chart-ranking .bar-row>.bar-value{grid-row:1;grid-column:3}
+.k-col .chart-ranking .bar-row>.bar-secondary,.k-grid .chart-ranking .bar-row>.bar-secondary{grid-row:1;grid-column:4}
+.k-col .chart-ranking .bar-row>.bar-track,.k-grid .chart-ranking .bar-row>.bar-track{grid-row:2;grid-column:2 / 5}
+"""),
+    ),
 )
 
 

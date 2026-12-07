@@ -130,6 +130,13 @@
         if (!endpoints.deliveries) return Promise.resolve({review_id: reviewId, deliveries: []});
         return request('GET', fill(endpoints.deliveries, {id: reviewId}), opts);
       },
+      // AI presentation (optional endpoints `presentation`, `regenerate`): what the run presents, and redesigning it.
+      getPresentation(runId, opts) { return request('GET', fill(endpoints.presentation, {run_id: runId}), opts); },
+      // POST: synchronous designer call + print check, hence the long timeout the caller must pass.
+      regenerateDesign(runId, designSystemId, opts) {
+        return request('POST', fill(endpoints.regenerate, {run_id: runId}),
+          {...opts, body: designSystemId ? {design_system_id: designSystemId} : {}});
+      },
     };
   }
 

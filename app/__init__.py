@@ -116,6 +116,38 @@ def _validate_mcp_security_config(app):
         raise RuntimeError('MCP_OAUTH_REFRESH_REUSE_GRACE_SECONDS must be between 0 and 300 seconds')
 
 
+def _csrf_time_limit(raw):
+    """Seconds a CSRF token stays valid; ``None`` = as long as the session (env ``WTF_CSRF_TIME_LIMIT``).
+
+    Admin screens such as Reporting stay open for hours (a run alone can take many minutes) and post with the
+    token rendered in the page; Flask-WTF's 1 h default made every later POST fail with 400. The token is
+    still bound to the session, so unset/empty/``none``/``0`` keep it valid for the session's lifetime.
+    """
+    value = (raw or '').strip().lower()
+    if value in {'', 'none', '0'}:
+        return None
+    seconds = int(value)
+    if seconds < 0:
+        raise RuntimeError('WTF_CSRF_TIME_LIMIT must be a positive number of seconds, 0 or none')
+    return seconds
+
+
+CSRF_ERROR_MESSAGE = 'La sesión de seguridad de esta página expiró. Recargá la página e intentá nuevamente.'
+
+
+def _register_csrf_error_handler(app):
+    """Log CSRF rejections and answer them as JSON to ``fetch`` callers (forms keep the HTML page)."""
+    from flask import jsonify
+    from flask_wtf.csrf import CSRFError
+
+    @app.errorhandler(CSRFError)
+    def _csrf_error(exc):
+        logging.warning('[CSRF] Rejected %s %s: %s', request.method, request.path, exc.description)
+        if request.is_json or request.accept_mimetypes.best == 'application/json':
+            return jsonify({'error': CSRF_ERROR_MESSAGE, 'code': 'csrf_failed'}), 400
+        return exc
+
+
 def create_app():
     """
     Application factory function to create and configure the Flask app.
@@ -153,6 +185,7 @@ def create_app():
     app.config['MCP_INTERNAL_JWT_SECRET'] = os.getenv('MCP_INTERNAL_JWT_SECRET')
     app.config['MCP_INTERNAL_REQUIRE_MTLS'] = os.getenv('MCP_INTERNAL_REQUIRE_MTLS', 'true').lower() == 'true'
     app.config['RATELIMIT_STORAGE_URI'] = os.getenv('RATELIMIT_STORAGE_URI', 'memory://')
+    app.config['WTF_CSRF_TIME_LIMIT'] = _csrf_time_limit(os.getenv('WTF_CSRF_TIME_LIMIT'))
     # Async KLARA chat in the report widget (POST /chat/runs + polling) instead of the synchronous /chat.
     app.config['CHAT_ASYNC_ENABLED'] = os.getenv('CHAT_ASYNC_ENABLED', '0').lower() in ('1', 'true', 'yes')
     _validate_mcp_security_config(app)
@@ -178,6 +211,7 @@ def create_app():
     db.init_app(app)
     migrate.init_app(app, db)
     csrf.init_app(app)
+    _register_csrf_error_handler(app)
     limiter.init_app(app)
 
     # Flask async views require the 'async' extra. In environments where that
@@ -203,7 +237,7 @@ def create_app():
         """Close database session after each request."""
         db.session.remove()
     
-    from app.routes import ai_config, ai_reporting, ai_reporting_reviews, ai_reporting_review_pages, ai_reporting_schedules, auth, main, tenants, clients, workspaces, reports, usuarios_pbi, public, analytics, private, empresas, futuras_empresas, api_docs, monitor, chatbot, whatsapp, users, mcp_config, mcp_oauth, mcp_internal, mcp_oauth_admin, model_catalog, evaluations, admin_interactions
+    from app.routes import ai_config, ai_reporting, ai_reporting_presentation, ai_reporting_reviews, ai_reporting_review_pages, ai_reporting_schedules, auth, main, tenants, clients, workspaces, reports, usuarios_pbi, public, analytics, private, empresas, futuras_empresas, api_docs, monitor, chatbot, whatsapp, users, mcp_config, mcp_oauth, mcp_internal, mcp_oauth_admin, model_catalog, evaluations, admin_interactions
     app.register_blueprint(auth.bp)
     app.register_blueprint(main.bp)
     app.register_blueprint(tenants.bp)
@@ -231,6 +265,7 @@ def create_app():
     app.register_blueprint(ai_reporting.bp)
     app.register_blueprint(ai_reporting_reviews.bp)
     app.register_blueprint(ai_reporting_review_pages.bp)
+    app.register_blueprint(ai_reporting_presentation.bp)
     app.register_blueprint(ai_reporting_schedules.bp)
     app.register_blueprint(admin_interactions.bp)
 
@@ -249,7 +284,7 @@ def create_app():
     backoffice_blueprints = {
         'main', 'tenants', 'clients', 'workspaces', 'reports', 'usuarios_pbi',
         'analytics', 'empresas', 'futuras_empresas', 'api_docs', 'monitor',
-        'ai_config', 'model_catalog', 'evaluations', 'ai_reporting', 'ai_reporting_reviews', 'ai_reporting_review_pages', 'ai_reporting_schedules', 'users', 'mcp_config',
+        'ai_config', 'model_catalog', 'evaluations', 'ai_reporting', 'ai_reporting_reviews', 'ai_reporting_review_pages', 'ai_reporting_presentation', 'ai_reporting_schedules', 'users', 'mcp_config',
         'mcp_oauth_admin',
     }
 

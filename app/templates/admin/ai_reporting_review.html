@@ -96,6 +96,20 @@
           </div>
         </div>
 
+        <div class="ai-surface mb-3 d-none" id="rv-presentation-card">
+          <div class="ai-surface-header"><h3 class="ai-surface-title">Presentación</h3></div>
+          <div class="ai-surface-body">
+            <div class="mb-2" id="rv-presentation-kind"></div>
+            <div class="ai-cell-sub mb-2" id="rv-presentation-detail"></div>
+            <div class="d-flex flex-wrap gap-2 mb-2" id="rv-presentation-links"></div>
+            <select class="form-select form-select-sm mb-2 d-none" id="rv-presentation-design-system"
+                    aria-label="Design system del nuevo diseño"></select>
+            <button class="ai-btn-secondary btn-sm d-none" id="rv-presentation-regenerate" type="button"></button>
+            <div class="ai-cell-sub mt-2" id="rv-presentation-hint"></div>
+            <div id="rv-presentation-message" class="alert d-none mt-2 mb-0" role="status" aria-live="polite"></div>
+          </div>
+        </div>
+
         <div class="ai-surface d-none" id="rv-deliveries-card">
           <div class="ai-surface-header"><h3 class="ai-surface-title">Envíos por WhatsApp</h3></div>
           <div class="ai-surface-body">
@@ -122,11 +136,14 @@
 <script src="{{ url_for('static', filename='js/klara_review_view.js') }}"></script>
 <script src="{{ url_for('static', filename='js/klara_review_dom.js') }}"></script>
 <script src="{{ url_for('static', filename='js/klara_review_detail.js') }}"></script>
+<script src="{{ url_for('static', filename='js/klara_review_presentation.js') }}"></script>
 <script>
-  KlaraReviewDetail.mount({
-    config: window.KLARA_REVIEW,
-    csrf: document.querySelector('meta[name="csrf-token"]').content,
-    doc: document,
-  });
+  (() => {
+    const csrf = document.querySelector('meta[name="csrf-token"]').content;
+    const detail = KlaraReviewDetail.mount({config: window.KLARA_REVIEW, csrf, doc: document});
+    // A regenerated design may change what the review offers: the detail reloads from the server.
+    KlaraReviewPresentation.mount({config: window.KLARA_REVIEW, csrf, doc: document,
+      onRegenerated: () => detail.refresh({keepMessage: true})});
+  })();
 </script>
 {% endblock %}

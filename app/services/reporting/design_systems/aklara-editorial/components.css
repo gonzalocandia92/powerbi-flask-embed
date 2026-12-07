@@ -1,0 +1,198 @@
+/* AKLARA Editorial — components.css (design system aklara-editorial).
+   Colors, fonts and radii come ONLY from the theme variables (tokens.json). Every class here is declared in
+   manifest.json, and every class in manifest.json is defined here (tests check both ways).
+   WeasyPrint 70 rules (see weasyprint_print_styles.py): no repeat(auto-fit, …), no bare `fr` tracks
+   (always minmax(0, …fr)), grids are not split across pages (keep their content short). */
+
+/* ── document ─────────────────────────────────────────────────────────────────────────── */
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--font-body);font-size:var(--base-font-px);line-height:1.6}
+.doc{max-width:var(--content-max-px);margin:0 auto;padding:40px 28px 56px;counter-reset:k-section}
+.doc>*+*{margin-top:var(--gap-px)}
+h1,h2,h3,p,ul,ol,figure,blockquote{margin:0}
+p+p{margin-top:12px}
+footer{margin-top:36px;padding-top:14px;border-top:1px solid var(--border);font-size:.8rem;color:var(--muted)}
+
+/* ── containers (written by the model) ─────────────────────────────────────────────────── */
+.k-band{background:var(--surface);border:1px solid var(--border);border-radius:calc(var(--radius-px) + 6px);padding:36px 40px}
+.k-band--dark{background:var(--hero-background);border-color:var(--hero-background);color:var(--hero-ink)}
+.k-band--soft{background:var(--primary-soft);border-color:var(--primary-soft)}
+.k-band>*+*{margin-top:18px}
+
+.k-panel{background:var(--surface);border:1px solid var(--border);border-radius:calc(var(--radius-px) + 4px);padding:30px 34px}
+.k-panel>*+*{margin-top:16px}
+.k-panel--quiet{background:var(--surface-alt)}
+.k-panel--accent{border-top:4px solid var(--primary)}
+.k-panel--numbered{counter-increment:k-section}
+.k-panel--numbered .k-heading::before{content:counter(k-section,decimal-leading-zero);font-family:var(--font-display);font-size:1rem;font-weight:700;color:var(--primary)}
+
+.k-stack>*+*{margin-top:18px}
+.k-stack--tight>*+*{margin-top:10px}
+.k-stack--loose>*+*{margin-top:32px}
+
+.k-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start}
+.k-grid--3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.k-grid--4{grid-template-columns:repeat(4,minmax(0,1fr))}
+.k-grid--stretch{align-items:stretch}
+
+.k-split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--gap-px);align-items:start}
+.k-split--wide-left{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr)}
+.k-split--wide-right{grid-template-columns:minmax(0,1fr) minmax(0,1.5fr)}
+.k-split--center{align-items:center}
+.k-col{min-width:0}
+.k-col>*+*{margin-top:16px}
+.k-col--rail{background:var(--surface-alt);border:1px solid var(--border);border-radius:var(--radius-px);padding:18px 20px;color:var(--ink)}
+
+.k-heading{display:flex;align-items:baseline;gap:14px}
+.k-heading>.k-kicker{margin-bottom:0}
+
+/* ── labels (short free text) and markers ─────────────────────────────────────────────── */
+.k-kicker{display:block;font-size:.76rem;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:var(--primary)}
+.k-label{display:inline-block;font-size:.82rem;font-weight:600;color:var(--muted)}
+.k-band--dark .k-kicker,.k-band--dark .k-label{color:var(--hero-ink);opacity:.8}
+.k-rule{height:0;border-top:1px solid var(--border)}
+.k-band--dark .k-rule{border-top-color:rgba(255,255,255,.3)}
+.k-break{height:0}
+
+/* ── text styles (chosen by `as`, applied by the expander) ────────────────────────────── */
+.k-title{font-size:1.15rem;font-weight:700;letter-spacing:.02em;color:var(--primary)}
+.k-subtitle{color:var(--muted)}
+.k-period{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:.85rem;color:var(--muted)}
+.k-title+.k-subtitle{margin-top:4px}
+.k-display{font-family:var(--font-display);font-size:var(--hero-font-px);line-height:1.12;font-weight:400;letter-spacing:-.01em}
+.k-deck{font-size:1.1rem;max-width:62ch}
+.k-h2{font-family:var(--font-display);font-size:var(--heading-font-px);font-weight:400;line-height:1.2}
+.k-h3{font-size:1.05rem;font-weight:700;line-height:1.3}
+.k-lede{font-size:1.08rem;max-width:75ch}
+.k-prose{max-width:75ch}
+.k-bullets{padding-left:22px}
+.k-bullets li{margin-bottom:6px}
+.k-chips{display:flex;flex-wrap:wrap;gap:8px;list-style:none;padding:0}
+.k-chips li{border:1px solid var(--border);border-radius:999px;padding:3px 12px;font-size:.8rem}
+.k-band--dark .k-title{color:var(--hero-ink)}
+.k-band--dark .k-subtitle,.k-band--dark .k-period,.k-band--dark .k-deck{color:var(--hero-ink);opacity:.88}
+.k-band--dark .k-chips li{border-color:rgba(255,255,255,.35)}
+
+/* ── pieces rendered by the server from report data (html-v3 markup) ─────────────────── */
+.hero-stat{border:1px solid var(--border);border-radius:var(--radius-px);padding:22px;background:var(--surface-alt)}
+.k-band--dark .hero-stat{border-color:rgba(255,255,255,.3);background:rgba(255,255,255,.08)}
+.hero-stat-value{font-family:var(--font-display);font-size:3rem;line-height:1;font-weight:400}
+.hero-stat-label{margin-top:8px;font-weight:600}
+.hero-stat-text{margin-top:6px;font-size:.85rem;opacity:.85}
+
+.metric,.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-px);padding:16px 18px;color:var(--ink)}
+.card{background:var(--surface-alt)}
+.metric-label,.card-label{font-size:.76rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
+.metric-value,.card-value{font-family:var(--font-display);font-size:1.9rem;line-height:1.2;margin-top:4px}
+.card-value{font-size:1.5rem}
+.metric-secondary,.card-secondary,.card-text{margin-top:2px;font-size:.84rem;color:var(--muted)}
+.cards{display:flex;flex-wrap:wrap;gap:12px}
+.cards>*{flex:1 1 auto;width:170px;min-width:0}
+.trend{display:inline-block;margin-top:8px;padding:1px 9px;border-radius:999px;font-size:.76rem;font-weight:700}
+.impact-positive{color:var(--success);background:var(--success-soft)}
+.impact-negative{color:var(--danger);background:var(--danger-soft)}
+.impact-neutral{color:var(--muted);background:var(--surface-alt)}
+
+ul.list{padding-left:22px}
+ul.list li{margin-bottom:6px}
+.pull{border-left:4px solid var(--primary);background:var(--primary-soft);border-radius:0 var(--radius-px) var(--radius-px) 0;padding:18px 22px;color:var(--ink)}
+.pull p{font-family:var(--font-display);font-size:1.3rem;line-height:1.4}
+.pull-stat{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 12px;margin-top:10px}
+.pull-stat-value{font-family:var(--font-display);font-size:1.9rem;color:var(--primary)}
+.pull-stat-label{font-size:.85rem;color:var(--muted)}
+.annotation{border-left:3px solid var(--border);padding:2px 0 2px 14px;font-size:.86rem;color:var(--muted)}
+.callout{border-left:4px solid;border-radius:6px;padding:12px 16px;color:var(--ink)}
+.callout-title{font-weight:700;margin-bottom:2px}
+.callout-info{border-color:var(--info);background:var(--info-soft)}
+.callout-warning{border-color:var(--warning);background:var(--warning-soft)}
+.callout-critical{border-color:var(--danger);background:var(--danger-soft)}
+
+.chart{margin:0}
+.chart-title{font-weight:700;margin-bottom:10px}
+.chart-bars .bar-row{grid-template-columns:minmax(90px,1.1fr) minmax(0,2.4fr) 6.5rem}
+.bars{list-style:none;padding:0;display:grid;gap:10px}
+.bar-row{display:grid;grid-template-columns:minmax(90px,1.1fr) minmax(0,2.4fr) 6.5rem;gap:6px 12px;align-items:center}
+.chart-ranking .bar-row{grid-template-columns:1.4rem minmax(90px,1.1fr) minmax(0,2.4fr) 5.5rem 4.5rem}
+.chart-distribution .bar-fill{background:var(--accent)}
+.rank{font-size:.8rem;font-weight:700;color:var(--muted)}
+.bar-label{font-size:.92rem;overflow-wrap:anywhere}
+.bar-track{display:block;height:14px;background:var(--surface-alt);border:1px solid var(--border);border-radius:999px;overflow:hidden}
+.bar-fill{display:block;height:100%;background:var(--primary);border-radius:999px}
+.bar-fill.neg{background:var(--danger)}
+.bar-value{font-weight:700;font-variant-numeric:tabular-nums;text-align:right}
+.bar-secondary{font-size:.85rem;color:var(--muted);font-variant-numeric:tabular-nums;text-align:right}
+.k-band--dark .chart,.k-band--dark .table-wrap{background:var(--surface);color:var(--ink);border-radius:var(--radius-px);padding:16px 18px}
+
+.table-wrap{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:.92rem}
+caption{caption-side:top;text-align:left;font-size:.85rem;color:var(--muted);padding-bottom:6px}
+th,td{padding:8px 12px;border-bottom:1px solid var(--border);text-align:left;vertical-align:top}
+thead th{background:var(--surface-alt);border-bottom:2px solid var(--border)}
+
+.unavailable{background:var(--info-soft);border-radius:var(--radius-px);padding:14px 18px;color:var(--ink)}
+
+.attn{background:var(--surface);border:1px solid var(--border);border-top:4px solid;border-radius:var(--radius-px);padding:16px 18px;color:var(--ink)}
+.attn h3{font-size:1.02rem;margin:4px 0 6px}
+.badge{font-size:.72rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em}
+.sev-high{border-top-color:var(--danger)}
+.sev-high .badge{color:var(--danger)}
+.sev-medium{border-top-color:var(--warning)}
+.sev-medium .badge{color:var(--warning)}
+.sev-low{border-top-color:var(--info)}
+.sev-low .badge{color:var(--info)}
+
+.notes{font-size:.9rem;color:var(--muted)}
+.notes ul{padding-left:22px}
+.notes li+li{margin-top:4px}
+
+/* ── small screens ─────────────────────────────────────────────────────────────────────── */
+@media screen and (max-width:BREAKPOINTpx){
+.doc{padding:20px 16px 36px}
+.k-band{padding:24px 20px}
+.k-panel{padding:20px 18px}
+.k-grid--3,.k-grid--4{grid-template-columns:repeat(2,minmax(0,1fr))}
+.k-split,.k-split--wide-left,.k-split--wide-right{grid-template-columns:minmax(0,1fr)}
+.k-display{font-size:calc(var(--hero-font-px) * .68)}
+.metric-value{font-size:1.5rem}
+.bar-row,.chart-bars .bar-row{grid-template-columns:minmax(0,1fr) auto}
+.bar-row .bar-track{grid-column:1 / -1;order:3}
+.chart-ranking .bar-row{grid-template-columns:1.4rem minmax(0,1fr) auto}
+.chart-ranking .bar-secondary{grid-column:2 / -1;text-align:left}
+}
+
+/* ── print (A4). WeasyPrintPdfRenderer also lays weasyprint_print_styles over the server pieces. ── */
+@page{size:A4;margin:14mm}
+@media print{
+html,body{background:#fff}
+body{font-size:10.5pt;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.doc{max-width:none;padding:0}
+.doc>*+*{margin-top:14px}
+.k-band{padding:20px 22px}
+.k-band>*+*{margin-top:12px}
+.k-panel{padding:14px 16px}
+.k-panel>*+*{margin-top:10px}
+.k-stack>*+*{margin-top:12px}
+.k-stack--loose>*+*{margin-top:20px}
+.k-col>*+*{margin-top:10px}
+.k-col--rail{padding:12px 14px}
+.k-grid{gap:10px}
+.k-split{gap:26px}
+.k-display{font-size:23pt}
+.k-h2{font-size:18pt}
+.k-h3{font-size:10.5pt}
+.k-title{font-size:13pt}
+.k-deck{font-size:10.5pt}
+.k-lede{font-size:10pt}
+.k-kicker{font-size:7.5pt}
+.k-break{break-before:page}
+/* Print sizes of the server pieces (.metric-value, .card-value, tables…) are set by the WeasyPrint print
+   policies, a USER stylesheet whose !important wins over anything here: compensations for them belong in
+   weasyprint_print_styles.py (e.g. "design-system-narrow-figures"), not in this file. */
+.k-band,.k-grid,.k-split,.k-col--rail,.metric,.card,.attn,.callout,.pull,.chart,.annotation,.hero-stat,tr,.unavailable{break-inside:avoid}
+.k-heading,.k-kicker,.k-h2,.k-h3,.k-lede,caption,.chart-title{break-after:avoid}
+.k-band--dark,.bar-fill,.badge,.trend,.pull,.callout,.attn{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+thead{display:table-header-group}
+.table-wrap{overflow:visible}
+footer{break-inside:avoid}
+}

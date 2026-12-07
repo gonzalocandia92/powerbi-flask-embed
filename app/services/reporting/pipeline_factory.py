@@ -31,17 +31,18 @@ from .composer import ReportComposer
 from .html_renderer import HtmlReportRenderer
 from .html_renderer_v2 import HtmlReportRendererV2
 from .html_renderer_v3 import HtmlReportRendererV3
-from .html_renderer_v4 import HtmlReportRendererV4
+from .html_renderer_v5 import HtmlReportRendererV5
 from .generator import ReportGenerator
 from .pipeline import ReportPipeline
 from .usage import record_coordinator_usage, record_extra_analysis_usage, record_section_usage, record_writer_usage
 from .versions import (
     CURRENT_FINAL_REPORT_SCHEMA, FINAL_REPORT_SCHEMA_1_2, FINAL_REPORT_SCHEMA_1_3, FINAL_REPORT_SCHEMA_1_3_1,
+    FINAL_REPORT_SCHEMA_1_3_2,
 )
 from .fallback_report import FallbackReportBuilder
 from .writer_factory import (
     resolve_report_writer, resolve_structured_report_writer, resolve_structured_report_writer_v13,
-    resolve_structured_report_writer_v131,
+    resolve_structured_report_writer_v131, resolve_structured_report_writer_v132,
 )
 from .writing import StructuredWriting
 
@@ -74,7 +75,11 @@ _STRUCTURED_FLOWS = {
         lambda config, report_id: resolve_structured_report_writer_v13(config, report_id), True, HtmlReportRendererV3),
     FINAL_REPORT_SCHEMA_1_3_1: _StructuredFlow(
         lambda config, report_id: resolve_structured_report_writer_v131(config, report_id), True,
-        HtmlReportRendererV4, fallback=FallbackReportBuilder),
+        HtmlReportRendererV5, fallback=FallbackReportBuilder),
+    # 1.3.1 + columns / line / waterfall. Its fallback is the deterministic 1.3.1 report (it draws no chart).
+    FINAL_REPORT_SCHEMA_1_3_2: _StructuredFlow(
+        lambda config, report_id: resolve_structured_report_writer_v132(config, report_id), True,
+        HtmlReportRendererV5, fallback=FallbackReportBuilder),
 }
 
 

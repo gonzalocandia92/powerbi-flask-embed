@@ -144,3 +144,28 @@ def record_structure_planner_usage(report_id: int, event: dict, *, definition_id
     except Exception:
         db.session.rollback()
         raise
+
+
+def record_designer_usage(report_id: int, report_run_id: str, event: dict) -> None:
+    """Persist one ``report_designer`` generation (AI presentation) in the AI usage ledger.
+
+    ``report_stage="design"`` and ``component="report_designer"`` keep the presentation cost apart from writing:
+    the designer runs after the report is written and its cost is optional.
+    """
+    report = db.session.get(Report, report_id)
+    if report is None:
+        raise ValueError(f"Report not found: {report_id}")
+    try:
+        payload = dict(event)
+        metadata = dict(payload.pop("metadata_json", None) or {})
+        metadata.update({
+            "execution_source": "report",
+            "report_stage": "design",
+            "component": "report_designer",
+            "report_run_id": report_run_id,
+        })
+        ai_billing.record_ai_usage_event(report=report, metadata_json=metadata, **payload)
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        raise

@@ -1,0 +1,432 @@
+{
+  "manifest_version": "1",
+  "design_system": {
+    "id": "aklara-pulso",
+    "version": "1.1.0",
+    "name": "AKLARA Pulso",
+    "description": "Informe tipo tablero: apertura oscura con la cifra del período, tarjetas con chip de tendencia, secciones con pastilla numerada y gráficos dibujados (columnas, línea, cascada). Pensado para leerse de un vistazo en pantalla y en A4."
+  },
+  "layout_contract": "layout-v1",
+  "root_children": [
+    "band",
+    "panel",
+    "stack",
+    "split",
+    "grid",
+    "heading",
+    "kicker",
+    "rule",
+    "break",
+    "k-text",
+    "k-section",
+    "k-attention",
+    "k-methodology",
+    "k-block",
+    "k-metric"
+  ],
+  "components": [
+    {
+      "name": "band",
+      "class": "k-band",
+      "kind": "container",
+      "elements": [
+        "section",
+        "header",
+        "div"
+      ],
+      "modifiers": [
+        "k-band--dark",
+        "k-band--soft"
+      ],
+      "children": [
+        "split",
+        "grid",
+        "stack",
+        "heading",
+        "kicker",
+        "label",
+        "rule",
+        "k-text",
+        "k-metric",
+        "k-block"
+      ],
+      "summary": "Franja de ancho completo. 'dark' es la apertura (fondo oscuro de marca, texto claro, tarjetas translúcidas); 'soft' es un destacado violeta suave."
+    },
+    {
+      "name": "panel",
+      "class": "k-panel",
+      "kind": "container",
+      "elements": [
+        "section",
+        "div",
+        "aside"
+      ],
+      "modifiers": [
+        "k-panel--quiet",
+        "k-panel--accent",
+        "k-panel--numbered"
+      ],
+      "children": [
+        "heading",
+        "kicker",
+        "label",
+        "split",
+        "grid",
+        "stack",
+        "rule",
+        "k-text",
+        "k-metric",
+        "k-block",
+        "k-attention",
+        "k-methodology"
+      ],
+      "summary": "Tarjeta blanca con borde suave para una sección. 'numbered' pone la pastilla violeta con el número de sección delante del título; 'quiet' es un fondo alternativo; 'accent' suma un filete violeta arriba."
+    },
+    {
+      "name": "stack",
+      "class": "k-stack",
+      "kind": "container",
+      "elements": [
+        "section",
+        "div"
+      ],
+      "modifiers": [
+        "k-stack--tight",
+        "k-stack--loose"
+      ],
+      "children": [
+        "band",
+        "panel",
+        "split",
+        "grid",
+        "stack",
+        "heading",
+        "kicker",
+        "label",
+        "rule",
+        "break",
+        "k-text",
+        "k-metric",
+        "k-block",
+        "k-section",
+        "k-attention",
+        "k-methodology"
+      ],
+      "summary": "Flujo vertical sin marco, con ritmo regular entre sus hijos. 'tight' y 'loose' cambian el espacio."
+    },
+    {
+      "name": "grid",
+      "class": "k-grid",
+      "kind": "container",
+      "elements": [
+        "div",
+        "section"
+      ],
+      "modifiers": [
+        "k-grid--3",
+        "k-grid--4",
+        "k-grid--stretch"
+      ],
+      "children": [
+        "panel",
+        "stack",
+        "k-metric",
+        "k-block",
+        "k-attention",
+        "k-text"
+      ],
+      "fragmentable": false,
+      "summary": "Grilla de 2 columnas (3 o 4 con el modificador) para tarjetas, indicadores o puntos de atención. Su contenido es angosto. 'stretch' iguala la altura de las celdas.",
+      "narrow": true
+    },
+    {
+      "name": "split",
+      "class": "k-split",
+      "kind": "container",
+      "elements": [
+        "div",
+        "section"
+      ],
+      "modifiers": [
+        "k-split--wide-left",
+        "k-split--wide-right",
+        "k-split--center",
+        "k-split--flow"
+      ],
+      "children": [
+        "col"
+      ],
+      "child_count": 2,
+      "fragmentable": false,
+      "summary": "Dos columnas: una principal y una complementaria. Mitades iguales por defecto; 'wide-left' / 'wide-right' dan ~60/40; 'center' centra verticalmente; 'flow' la apila al imprimir (la principal y después la complementaria) para que una columna larga se parta entre páginas."
+    },
+    {
+      "name": "col",
+      "class": "k-col",
+      "kind": "container",
+      "elements": [
+        "div",
+        "aside"
+      ],
+      "modifiers": [
+        "k-col--rail"
+      ],
+      "children": [
+        "heading",
+        "kicker",
+        "label",
+        "grid",
+        "stack",
+        "panel",
+        "rule",
+        "k-text",
+        "k-metric",
+        "k-block",
+        "k-attention",
+        "k-methodology"
+      ],
+      "fragmentable": false,
+      "summary": "Columna de un split; su contenido se dibuja en lienzo angosto (los gráficos no achican la letra). 'rail' la marca como complementaria (panel violeta suave).",
+      "narrow": true
+    },
+    {
+      "name": "heading",
+      "class": "k-heading",
+      "kind": "container",
+      "elements": [
+        "header",
+        "div"
+      ],
+      "children": [
+        "kicker",
+        "label",
+        "k-text"
+      ],
+      "summary": "Encabezado de un bloque: kicker opcional más el título. Dentro de un panel 'numbered' lleva el número de sección."
+    },
+    {
+      "name": "kicker",
+      "class": "k-kicker",
+      "kind": "label",
+      "elements": [
+        "p",
+        "span",
+        "div"
+      ],
+      "summary": "Rótulo corto en versalitas sobre un título (\"Lo que preocupa\", \"Comercial\"). Texto libre, sin cifras."
+    },
+    {
+      "name": "label",
+      "class": "k-label",
+      "kind": "label",
+      "elements": [
+        "span",
+        "p"
+      ],
+      "summary": "Etiqueta corta en línea, de tono apagado. Texto libre, sin cifras."
+    },
+    {
+      "name": "rule",
+      "class": "k-rule",
+      "kind": "marker",
+      "elements": [
+        "div"
+      ],
+      "summary": "Separador horizontal fino."
+    },
+    {
+      "name": "break",
+      "class": "k-break",
+      "kind": "marker",
+      "elements": [
+        "div"
+      ],
+      "summary": "Salto de página en el PDF (no se ve en pantalla). Usar para empezar un bloque grande en página nueva."
+    }
+  ],
+  "text_styles": [
+    {
+      "as": "title",
+      "class": "k-title",
+      "element": "h1",
+      "accepts": [
+        "line"
+      ],
+      "summary": "Título del informe (cabecera)."
+    },
+    {
+      "as": "subtitle",
+      "class": "k-subtitle",
+      "element": "p",
+      "accepts": [
+        "line"
+      ],
+      "summary": "Subtítulo del informe."
+    },
+    {
+      "as": "period",
+      "class": "k-period",
+      "element": "div",
+      "accepts": [
+        "period"
+      ],
+      "summary": "Período y comparación, en línea."
+    },
+    {
+      "as": "display",
+      "class": "k-display",
+      "element": "h2",
+      "accepts": [
+        "line"
+      ],
+      "summary": "Titular grande y pesado: la frase de apertura."
+    },
+    {
+      "as": "deck",
+      "class": "k-deck",
+      "element": "div",
+      "accepts": [
+        "line",
+        "paragraphs"
+      ],
+      "summary": "Bajada bajo el titular de apertura."
+    },
+    {
+      "as": "h2",
+      "class": "k-h2",
+      "element": "h2",
+      "accepts": [
+        "line"
+      ],
+      "summary": "Título de sección."
+    },
+    {
+      "as": "h3",
+      "class": "k-h3",
+      "element": "h3",
+      "accepts": [
+        "line"
+      ],
+      "summary": "Título menor dentro de una sección."
+    },
+    {
+      "as": "lede",
+      "class": "k-lede",
+      "element": "div",
+      "accepts": [
+        "line",
+        "paragraphs"
+      ],
+      "summary": "Resumen de sección destacado (primer párrafo)."
+    },
+    {
+      "as": "prose",
+      "class": "k-prose",
+      "element": "div",
+      "accepts": [
+        "line",
+        "paragraphs"
+      ],
+      "summary": "Texto corrido a tamaño normal."
+    },
+    {
+      "as": "bullets",
+      "class": "k-bullets",
+      "element": "ul",
+      "accepts": [
+        "list"
+      ],
+      "summary": "Lista de puntos clave (destacados de la apertura)."
+    },
+    {
+      "as": "chips",
+      "class": "k-chips",
+      "element": "ul",
+      "accepts": [
+        "chips"
+      ],
+      "summary": "Metadatos de la apertura como píldoras."
+    }
+  ],
+  "server_classes": [
+    "doc",
+    "pz-stat",
+    "pz-stat-value",
+    "pz-stat-label",
+    "pz-stat-text",
+    "pz-tiles",
+    "pz-cols-1",
+    "pz-cols-2",
+    "pz-cols-3",
+    "pz-tile",
+    "pz-tile-label",
+    "pz-tile-value",
+    "pz-tile-sub",
+    "pz-tile-text",
+    "pz-chip",
+    "pz-good",
+    "pz-bad",
+    "pz-flat",
+    "pz-text",
+    "pz-list",
+    "pz-quote",
+    "pz-quote-value",
+    "pz-quote-label",
+    "pz-annot",
+    "pz-alert",
+    "pz-alert-title",
+    "pz-alert--info",
+    "pz-alert--warning",
+    "pz-alert--critical",
+    "pz-table-wrap",
+    "pz-table-wrap--screen",
+    "pz-table-print",
+    "pz-table",
+    "pz-num",
+    "pz-card",
+    "pz-card-title",
+    "pz-chart",
+    "pz-chart--bars",
+    "pz-chart--ranking",
+    "pz-chart--distribution",
+    "pz-chart--columns",
+    "pz-chart--line",
+    "pz-chart--waterfall",
+    "pz-chart--narrow",
+    "pz-bars",
+    "pz-col-rank",
+    "pz-col-label",
+    "pz-col-value",
+    "pz-col-second",
+    "pz-rank",
+    "pz-bar-label",
+    "pz-track",
+    "pz-fill",
+    "pz-fill--neg",
+    "pz-second",
+    "pz-stack",
+    "pz-seg",
+    "pz-swatch",
+    "pz-svg",
+    "pz-legend",
+    "pz-attn",
+    "pz-attn--high",
+    "pz-attn--medium",
+    "pz-attn--low",
+    "pz-badge",
+    "pz-notes",
+    "pz-unavailable"
+  ],
+  "section_macros": {
+    "standard": "<section class=\"k-panel k-panel--numbered\"><header class=\"k-heading\"><k-text ref=\"{{ref}}.title\" as=\"h2\"></k-text></header><k-text ref=\"{{ref}}.summary\" as=\"lede\"></k-text>{{blocks}}</section>",
+    "feature": "<section class=\"k-panel k-panel--numbered\"><header class=\"k-heading\"><k-text ref=\"{{ref}}.title\" as=\"h2\"></k-text></header><k-text ref=\"{{ref}}.summary\" as=\"lede\"></k-text><div class=\"k-split k-split--wide-left k-split--flow\"><div class=\"k-col\">{{blocks}}</div><aside class=\"k-col k-col--rail\">{{secondary}}</aside></div></section>",
+    "split": "<section class=\"k-panel k-panel--numbered\"><header class=\"k-heading\"><k-text ref=\"{{ref}}.title\" as=\"h2\"></k-text></header><k-text ref=\"{{ref}}.summary\" as=\"lede\"></k-text><div class=\"k-split k-split--flow\"><div class=\"k-col\">{{blocks}}</div><div class=\"k-col\">{{secondary}}</div></div></section>"
+  },
+  "column_limits": {
+    "max_table_rows": 8,
+    "max_chart_items": 8,
+    "max_list_items": 8,
+    "max_table_columns": 4
+  },
+  "server_pieces": "html-v5"
+}

@@ -3,6 +3,8 @@
 Insert-only on purpose: there is no update or overwrite, so an artifact that was
 generated stays exactly as it was. The store keeps content and metadata; it does
 not know FinalReport, renderers or versions' meaning (those are the registries').
+The one field it updates is on the RUN, not on an artifact: ``report_runs.presented_html_artifact_id``,
+which HTML revision the run presents (AI presentation); it only ever points at an html artifact of that run.
 Like ``ReportRunStore`` it owns its commits and rolls back on failure.
 """
 from __future__ import annotations
@@ -10,13 +12,14 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 
 from app import db
 from app.models import ReportRun, ReportRunArtifact
 
 from .artifacts import ArtifactRecord, sha256_hex
+from .versions import ARTIFACT_HTML
 
 LOG = logging.getLogger(__name__)
 
@@ -101,6 +104,29 @@ class ArtifactStore:
             ReportRunArtifact.report_run_id == report_run_id, ReportRunArtifact.artifact_type == artifact_type
         ).order_by(ReportRunArtifact.revision))
         return [(row.id, row.revision, dict(row.metadata_json or {})) for row in rows]
+
+    def presented_html_id(self, report_run_id: str) -> int | None:
+        """The run's presentation pointer, or ``None`` (present the original revision)."""
+        return db.session.execute(select(ReportRun.presented_html_artifact_id).where(
+            ReportRun.id == report_run_id)).scalar_one_or_none()
+
+    def set_presented_html(self, report_run_id: str, artifact_id: int | None) -> bool:
+        """Point the run at one of ITS html artifacts (``None`` = back to the original). ``False`` if it is not one."""
+        try:
+            if artifact_id is not None:
+                owned = db.session.execute(select(ReportRunArtifact.id).where(
+                    ReportRunArtifact.id == artifact_id, ReportRunArtifact.report_run_id == report_run_id,
+                    ReportRunArtifact.artifact_type == ARTIFACT_HTML)).scalar_one_or_none()
+                if owned is None:
+                    db.session.rollback()
+                    return False
+            changed = db.session.execute(update(ReportRun).where(ReportRun.id == report_run_id).values(
+                presented_html_artifact_id=artifact_id)).rowcount
+            db.session.commit()
+        except Exception as exc:
+            db.session.rollback()
+            raise ArtifactStoreError("Could not update the presented HTML") from exc
+        return changed == 1
 
     def end_read_transaction(self) -> None:
         """Hand the connection back before a long non-database step (e.g. rendering a PDF).

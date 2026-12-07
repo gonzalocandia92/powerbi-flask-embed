@@ -6,12 +6,16 @@ outcome back to the run row. It knows nothing about Flask routes, the scheduler 
 the renderer's internals, so it can be driven by any worker process. Outputs go through
 ``ArtifactService`` (FinalReport first, then its HTML, each committed on its own), so a render
 or storage failure never discards the already-paid FinalReport.
+
+When the run's snapshot asks for an AI presentation (and the global kill switch allows it), one more
+OPTIONAL stage follows: ``AiPresenter`` designs, checks and stores an ``ai-html-v1`` revision and moves the
+run's presentation pointer. Its failures only fall back to the standard HTML; they never change the run's status.
 """
 from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Callable
+from typing import Any, Callable, Optional
 
 from app.services import ai_billing
 from app.services.analytics import (
@@ -24,24 +28,44 @@ from .contracts import ReportDefinition, ReportSection
 from .db_scope import isolated_db_scope
 from .payloads import coordination_payload, writer_payload
 from .pipeline import ReportPipeline, ReportPipelineResult
+from .presentation_settings import ai_presentation_enabled
+from .presenter import AiPresenter, PresentationOutcome, disabled_outcome, unexpected_outcome
+from .progress import STAGE_DESIGN
 from .run_store import (
     DEFAULT_LEASE_SECONDS, STATUS_CANCELLED, STATUS_COMPLETED, STATUS_COMPLETED_WITH_ERRORS, STATUS_FAILED,
     LeaseLostError, ReportRunStore, RunCancelledError,
 )
-from .snapshot import definition_from_snapshot
+from .snapshot import definition_from_snapshot, presentation_from_snapshot
 from .writer import ReportWriterConfigurationError
 
 LOG = logging.getLogger(__name__)
 
 PipelineBuilder = Callable[[dict, ReportDefinition], ReportPipeline]
+# (config, report_id, run_id, artifacts) -> AiPresenter. Called only for runs that ask for an AI presentation.
+PresenterBuilder = Callable[[dict, int, str, ArtifactService], AiPresenter]
 
 
-def report_observability(final_report, renderer_version: str | None, generation_mode: str | None = None) -> dict | None:
+def default_presenter(config: dict, report_id: int, run_id: str, artifacts: ArtifactService) -> AiPresenter:
+    """Production wiring: the ``report_designer`` role (resolved lazily), WeasyPrint check, usage ledger."""
+    from .designer_factory import resolve_report_designer
+    from .print_check import PrintCheck
+    from .usage import record_designer_usage
+
+    return AiPresenter(resolve_designer=lambda: resolve_report_designer(config, report_id), artifacts=artifacts,
+                       print_check=PrintCheck.from_settings(config),
+                       record_usage=lambda event: record_designer_usage(report_id, run_id, event))
+
+
+def report_observability(final_report, renderer_version: str | None, generation_mode: str | None = None,
+                         presentation: PresentationOutcome | None = None) -> dict | None:
     """Schema / renderer / visual-component counts of a produced report (``None`` when there is none)."""
     if final_report is None:
         return None
     info = {"final_report_schema": getattr(final_report, "schema_version", None), "renderer": renderer_version,
             "generation_mode": generation_mode}
+    if presentation is not None:  # only runs that asked for an AI presentation carry these keys
+        info["presented_renderer"] = presentation.presented_renderer or renderer_version
+        info["presentation_fallback"] = presentation.fallback_reason
     for name in ("visual_component_count", "chart_count"):
         counter = getattr(final_report, name, None)
         if callable(counter):
@@ -111,9 +135,11 @@ def _outcome(result: ReportPipelineResult, *, degraded: bool = False) -> tuple[s
 
 class ReportRunExecutor:
     def __init__(self, store: ReportRunStore, build_pipeline: PipelineBuilder, *, config: dict,
-                 artifacts: ArtifactService | None = None, heartbeat_seconds: float | None = None):
+                 artifacts: ArtifactService | None = None, heartbeat_seconds: float | None = None,
+                 build_presenter: Optional[PresenterBuilder] = None):
         self.store, self.build_pipeline, self.config = store, build_pipeline, config
         self.artifacts = artifacts or ArtifactService()
+        self.build_presenter = build_presenter or default_presenter
         self.heartbeat_seconds = heartbeat_seconds if heartbeat_seconds is not None else (
             default_heartbeat_seconds(getattr(store, "lease_seconds", DEFAULT_LEASE_SECONDS)))
 
@@ -145,6 +171,14 @@ class ReportRunExecutor:
         observed: dict = {}
         artifact_errors = self._persist_artifacts(run_id, result, observed)
         status, code, message = _outcome(result, degraded=bool(artifact_errors))
+        try:
+            presentation = self._present(run, run_id, worker_id, result, observed)
+        except LeaseLostError:
+            LOG.warning("Report run %s lease lost while designing; leaving it to the new owner", run_id)
+            return
+        except Exception:  # noqa: BLE001 - the presentation is optional: the run still finishes with the standard HTML
+            LOG.exception("[ReportRun] run=%s presentation stage failed", run_id)
+            presentation = unexpected_outcome()
         payload = {
             "writer": writer_payload(result),
             # DEPRECATED mirror: the FinalReport artifact is the source of truth. Kept (dual
@@ -154,13 +188,36 @@ class ReportRunExecutor:
             "artifact_errors": artifact_errors,
             # Operational facts about WHAT was produced (never its content): schema, renderer, visual counts.
             "report": report_observability(result.final_report, observed.get("renderer_version"),
-                                           result.generation_mode),
+                                           result.generation_mode, presentation),
+            "presentation": presentation.to_payload() if presentation is not None else None,
             "coordination": coordination_payload(result.coordination),
             "usage_record_failures": result.usage_record_failures
-            + (result.coordination.extra_usage_record_failures if result.coordination else 0),
+            + (result.coordination.extra_usage_record_failures if result.coordination else 0)
+            + observed.get("designer_usage_record_failures", 0),
             **self._execution_metadata(pipeline),
         }
         self._finish(run_id, worker_id, status=status, result=payload, error_code=code, error_message=message)
+
+    def _present(self, run, run_id: str, worker_id: str, result: ReportPipelineResult,
+                 observed: dict) -> PresentationOutcome | None:
+        """The optional AI presentation stage. ``None`` = the run did not ask for one (nothing recorded)."""
+        if result.final_report is None or not observed.get("html_saved"):
+            return None  # no report, or no standard HTML to fall back on: nothing to present differently
+        try:
+            settings = presentation_from_snapshot(run.definition_snapshot_json)
+        except ValueError:
+            LOG.warning("[ReportRun] run=%s unreadable presentation block; presenting the standard HTML", run_id, exc_info=True)
+            return None
+        if not settings.is_ai:
+            return None
+        if not ai_presentation_enabled(self.config):
+            return disabled_outcome()
+        self.store.set_stage(run_id, worker_id, STAGE_DESIGN)
+        presenter = self.build_presenter(self.config, run.report_id_fk, run_id, self.artifacts)
+        outcome = asyncio.run(self._with_heartbeat(run_id, worker_id, presenter.present(
+            run_id, result.final_report, settings, source=observed.get("final_report_artifact"))))
+        observed["designer_usage_record_failures"] = presenter.usage_record_failures
+        return outcome
 
     async def _run_pipeline(self, pipeline: ReportPipeline, definition: ReportDefinition, run_id: str,
                             worker_id: str, progress: DurableProgress, already_done) -> ReportPipelineResult:
@@ -171,8 +228,12 @@ class ReportRunExecutor:
         lease is lost the heartbeat ends with ``LeaseLostError``: the pipeline is cancelled (its
         in-flight analyses with it) and the error is propagated, never hidden.
         """
-        work = asyncio.ensure_future(pipeline.run(
+        return await self._with_heartbeat(run_id, worker_id, pipeline.run(
             definition, report_run_id=run_id, progress=progress, completed_sections=already_done))
+
+    async def _with_heartbeat(self, run_id: str, worker_id: str, awaitable) -> Any:
+        """Await ``awaitable`` next to the lease heartbeat; a lost lease cancels it and raises ``LeaseLostError``."""
+        work = asyncio.ensure_future(awaitable)
         beat = asyncio.ensure_future(self._heartbeat_loop(run_id, worker_id))
         try:
             await asyncio.wait({work, beat}, return_when=asyncio.FIRST_COMPLETED)
@@ -222,6 +283,8 @@ class ReportRunExecutor:
         extra = {"generation_mode": result.generation_mode} if result.generation_mode == "fallback" else None
         try:
             source = self.artifacts.save_final_report(run_id, result.final_report, extra_metadata=extra)
+            if observed is not None:
+                observed["final_report_artifact"] = source
         except ArtifactPersistenceError:
             errors.append("final_report_artifact_failed")  # result_json still carries the report
         try:
@@ -229,6 +292,7 @@ class ReportRunExecutor:
                                                        extra_metadata=extra)
             if observed is not None:
                 observed["renderer_version"] = html.renderer_version
+                observed["html_saved"] = True
         except ArtifactRenderError:
             result.render_error = "report_render_failed"
             errors.append("html_render_failed")

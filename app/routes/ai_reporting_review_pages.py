@@ -21,6 +21,7 @@ from app.services.reporting.review_factory import preparation_lease_seconds
 from app.utils.decorators import staff_required
 from app.utils.request_args import valid_run_id
 
+from .ai_reporting_presentation import presentation_ui_endpoints
 from .review_urls import template_url as _template_url
 
 bp = Blueprint("ai_reporting_review_pages", __name__, url_prefix="/admin/ai-reporting")
@@ -34,7 +35,8 @@ page_reader = staff_required
 
 def review_ui_config(*, endpoints: Mapping[str, str], detail_url: str, inbox_url: str,
                      reports: Iterable[Mapping[str, Any]], slow_timeout_ms: int,
-                     run_id: str | None = None) -> dict[str, Any]:
+                     run_id: str | None = None,
+                     presentation_endpoints: Mapping[str, str] | None = None) -> dict[str, Any]:
     """The object the review scripts read as ``window.KLARA_REVIEW``. Pure: callers pass the URLs in."""
     return {
         "endpoints": dict(endpoints),
@@ -45,6 +47,8 @@ def review_ui_config(*, endpoints: Mapping[str, str], detail_url: str, inbox_url
         "perPage": min(PER_PAGE, MAX_PAGE_SIZE),
         "slowTimeoutMs": int(slow_timeout_ms),
         "runId": run_id,
+        # The presentation card of the detail (AI renderer); absent = the card stays hidden.
+        "presentationEndpoints": dict(presentation_endpoints or {}),
     }
 
 
@@ -72,7 +76,8 @@ def _config(run_id: str | None = None) -> dict[str, Any]:
     return review_ui_config(
         endpoints=_endpoints(), detail_url=_template_url("ai_reporting_review_pages.detail_page", run=True),
         inbox_url=url_for("ai_reporting_review_pages.inbox_page"), reports=_reports(),
-        slow_timeout_ms=int(preparation_lease_seconds() * 1000), run_id=run_id)
+        slow_timeout_ms=int(preparation_lease_seconds() * 1000), run_id=run_id,
+        presentation_endpoints=presentation_ui_endpoints() if run_id else None)
 
 
 @bp.route("/reviews/ui", methods=["GET"])
