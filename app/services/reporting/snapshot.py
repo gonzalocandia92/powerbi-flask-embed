@@ -14,6 +14,9 @@ so a run keeps meaning what it meant even when the spec schema moves on.
 Phase 3 adds, the same way, an OPTIONAL ``period`` block (``period_resolver.ResolvedPeriod`` payload, with
 its own ``version``): the analytical period frozen when a scheduled occurrence was materialised. Snapshots
 without it are runs without an explicit period.
+
+The AI renderer adds, the same way, an OPTIONAL ``presentation`` block (``PresentationSettings`` payload, with its
+own ``version``): how the run is presented. Snapshots without it are deterministic (standard HTML) runs.
 """
 from __future__ import annotations
 
@@ -21,6 +24,7 @@ from typing import Any
 
 from .contracts import ReportDefinition, ReportQuestion
 from .period_resolver import ResolvedPeriod
+from .presentation_settings import PresentationSettings
 from .structure_contracts import FrozenStructure, StructureWarning
 from .structure_spec import ReportStructureSpec, structure_schemas
 
@@ -54,6 +58,12 @@ def period_from_snapshot(snapshot: dict[str, Any]) -> ResolvedPeriod | None:
     return ResolvedPeriod.from_payload(block) if isinstance(block, dict) else None
 
 
+def presentation_from_snapshot(snapshot: dict[str, Any]) -> PresentationSettings:
+    """The run's frozen presentation; deterministic when the snapshot has no block (every older run)."""
+    block = snapshot.get("presentation") if isinstance(snapshot, dict) else None
+    return PresentationSettings.from_payload(block)
+
+
 def with_period(snapshot: dict[str, Any], period: ResolvedPeriod) -> dict[str, Any]:
     """A copy of ``snapshot`` that also freezes ``period`` (the snapshot passed in is not modified)."""
     return {**snapshot, "period": period.to_payload()}
@@ -67,6 +77,9 @@ def snapshot_from_definition(definition: ReportDefinition, *, definition_id: int
         snapshot["structure"] = structure
     if period is not None:
         snapshot["period"] = period.to_payload()
+    presentation = definition.presentation
+    if isinstance(presentation, PresentationSettings) and presentation.is_ai:
+        snapshot["presentation"] = presentation.to_payload()  # deterministic runs keep the old snapshot shape
     return snapshot
 
 
@@ -112,4 +125,5 @@ def definition_from_snapshot(snapshot: dict[str, Any]) -> ReportDefinition:
         # that predate V1.3 (the composer then uses the default structure of the questions).
         structure=structure_from_snapshot(snapshot),
         period=period_from_snapshot(snapshot),
+        presentation=presentation_from_snapshot(snapshot),
     )

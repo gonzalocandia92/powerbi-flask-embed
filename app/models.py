@@ -1122,6 +1122,9 @@ class ReportRun(db.Model):
     created_at = db.Column(db.DateTime, default=_utcnow, nullable=False)
     started_at = db.Column(db.DateTime, nullable=True)
     completed_at = db.Column(db.DateTime, nullable=True)
+    # AI presentation (ai-html-v1): the HTML artifact of THIS run that is presented. NULL = the original
+    # (first intact revision). Checked in code, not with a FK (see migration c0b1a2d3e4f5).
+    presented_html_artifact_id = db.Column(db.BigInteger().with_variant(db.Integer, 'sqlite'), nullable=True)
 
     definition = db.relationship('AnalyticalReportDefinition')
     report = db.relationship('Report')

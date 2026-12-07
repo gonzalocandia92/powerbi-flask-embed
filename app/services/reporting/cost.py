@@ -35,13 +35,14 @@ from typing import Any, Callable, Iterable, Mapping
 
 from app.services import ai_billing
 
-STAGE_ORDER = ("structure_planning", "analysis", "coordination", "extra_analysis", "writing")
+STAGE_ORDER = ("structure_planning", "analysis", "coordination", "extra_analysis", "writing", "design")
 STAGE_LABELS = {
     "structure_planning": "Interpretación de estructura",
     "analysis": "Análisis inicial",
     "coordination": "Coordinación",
     "extra_analysis": "Análisis adicionales",
     "writing": "Escritura",
+    "design": "Diseño",
     "other": "Otros",
 }
 COMPONENT_LABELS = {
@@ -54,6 +55,7 @@ COMPONENT_LABELS = {
     "report_coordinator": "Report coordinator",
     "structure_planner": "Structure planner",
     "report_writer": "Report writer",
+    "report_designer": "Report designer",
 }
 STATUS_VERIFIED = "verified"
 STATUS_ESTIMATED = "estimated"

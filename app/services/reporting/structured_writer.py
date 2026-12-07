@@ -29,8 +29,9 @@ from .composed_report import ComposedReportInput
 from .composition_validation import validate_report_against_composition
 from .final_report_v12 import FinalReportV12, final_report_v12_json_schema
 from .writer import (
-    MAX_REPAIR_ECHO_CHARS, MAX_REPAIR_RETRIES, MAX_VALIDATION_ERRORS, WRITER_COMPONENT,
+    MAX_REPAIR_RETRIES, MAX_VALIDATION_ERRORS, WRITER_COMPONENT,
     WRITER_STAGE, ReportWriterExecutionError, ReportWriterInvalidOutputError, WriterAttempt, _clip, _strip_fences,
+    repair_conversation,
 )
 
 LOG = logging.getLogger(__name__)
@@ -224,7 +225,8 @@ class LLMStructuredReportWriter:
                     on_attempt: WriterAttemptHook | None = None) -> FinalReportV12:
         if not composed.has_successful_evidence():
             raise ReportWriterExecutionError("El informe no tiene análisis exitosos para redactar.")
-        messages = [LLMMessage("user", self._build_user_message(composed))]
+        first = LLMMessage("user", self._build_user_message(composed))
+        messages = [first]
         with _observation(report_run_id):
             errors: list[str] = []
             for attempt in range(1, MAX_REPAIR_RETRIES + 2):
@@ -245,8 +247,8 @@ class LLMStructuredReportWriter:
                 if report is not None:
                     return report
                 # One repair retry: the invalid output plus only the contract errors.
-                messages = [messages[0], LLMMessage("assistant", (response.text or "")[:MAX_REPAIR_ECHO_CHARS]),
-                            LLMMessage("user", _repair_message(errors, self.report_schema_version))]
+                messages = repair_conversation(first, response.text,
+                                               _repair_message(errors, self.report_schema_version))
         raise ReportWriterInvalidOutputError(
             f"El redactor no produjo un FinalReport {self.report_schema_version} válido tras el reintento de reparación.",
             errors=errors)

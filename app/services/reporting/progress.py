@@ -20,6 +20,8 @@ STAGE_ANALYSIS = "analysis"
 STAGE_COORDINATION = "coordination"
 STAGE_WRITING = "writing"
 STAGE_RENDERING = "rendering"
+# AI presentation (optional, after rendering): the report designer lays out the finished report.
+STAGE_DESIGN = "design"
 
 
 class ReportProgress(Protocol):

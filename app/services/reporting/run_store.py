@@ -38,6 +38,7 @@ from app.persistence.schedule_states import OCCURRENCE_ENQUEUED, OCCURRENCE_READ
 
 from .contracts import ReportDefinition, ReportQuestion, ReportSection
 from .evidence import load_evidence
+from .presentation_settings import config_with_presentation, presentation_from_config
 from .progress import STAGE_PREFLIGHT
 from .snapshot import SNAPSHOT_SCHEMA_VERSION, snapshot_from_definition
 from .structure_store import StructureStore
@@ -117,6 +118,8 @@ class ReportRunStore:
             model.analysis_model_key = definition.analysis_model_key
             model.analysis_service_tier = definition.analysis_service_tier
             model.structure_prompt = definition.structure_prompt
+            # Only the presentation key is touched: other options of ``config_json`` are kept as they are.
+            model.config_json = config_with_presentation(model.config_json, definition.presentation)
             existing = {question.key: question for question in model.questions}
             incoming = set()
             for item in definition.questions:
@@ -153,6 +156,7 @@ class ReportRunStore:
             analysis_service_tier=model.analysis_service_tier,
             coordination_enabled=model.strategy == "coordinated",
             structure_prompt=model.structure_prompt,
+            presentation=presentation_from_config(model.config_json),
         )
 
     # ── enqueue ────────────────────────────────────────────────────────────

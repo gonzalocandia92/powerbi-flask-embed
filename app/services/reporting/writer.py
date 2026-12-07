@@ -31,7 +31,10 @@ WRITER_ROLE = "report_writer"
 WRITER_STAGE = "writing"
 MAX_VALIDATION_ERRORS = 20
 MAX_ERROR_CHARS = 300
-MAX_REPAIR_ECHO_CHARS = 60_000
+# The repair turn echoes the writer's previous answer WHOLE. A cut copy is worse than none: the model sees a JSON
+# fragment and rewrites a shorter report from it (seen on a 17-question run: 22k tokens out, then 7.8k with new
+# mistakes). Above this cap (far beyond any configured output limit) the answer is left out instead of cut.
+MAX_REPAIR_ECHO_CHARS = 600_000
 MAX_REPAIR_RETRIES = 1
 
 
@@ -322,6 +325,20 @@ def parse_final_report(
     return report, []
 
 
+def repair_conversation(first: LLMMessage, previous: str | None, instruction: str) -> list[LLMMessage]:
+    """The messages of a repair turn: the original request, the previous answer and what to fix.
+
+    The previous answer goes back complete, never truncated. If it is too long to echo, the model is told so in a
+    single user turn (the original request plus the instruction) and writes the whole document again.
+    """
+    text = previous or ""
+    if len(text) <= MAX_REPAIR_ECHO_CHARS:
+        return [first, LLMMessage("assistant", text), LLMMessage("user", instruction)]
+    note = ("\n\nTu respuesta anterior a este pedido era demasiado larga para reenviártela y no cumplía el contrato. "
+            "Escribí el documento completo de nuevo teniendo en cuenta esto:\n" + instruction)
+    return [LLMMessage(first.role, first.text + note)]
+
+
 def _repair_message(errors: list[str]) -> str:
     listed = "\n".join(f"- {error}" for error in errors[:MAX_VALIDATION_ERRORS])
     return ("Tu respuesta anterior no cumple el schema de FinalReport. Corregí únicamente estos errores "
@@ -401,7 +418,8 @@ class LLMReportWriter:
         valid_keys, failed_keys_list = source_section_keys(draft)
         ok_keys = set(valid_keys)
         failed_keys = set(failed_keys_list)
-        messages = [LLMMessage("user", json.dumps(payload, ensure_ascii=False))]
+        first = LLMMessage("user", json.dumps(payload, ensure_ascii=False))
+        messages = [first]
         with _stage_observation(draft):
             errors: list[str] = []
             for attempt in range(1, MAX_REPAIR_RETRIES + 2):
@@ -421,8 +439,6 @@ class LLMReportWriter:
                 if report is not None:
                     return report
                 # One repair retry: the invalid output plus only the schema errors.
-                messages = [messages[0],
-                            LLMMessage("assistant", (response.text or "")[:MAX_REPAIR_ECHO_CHARS]),
-                            LLMMessage("user", _repair_message(errors))]
+                messages = repair_conversation(first, response.text, _repair_message(errors))
         raise ReportWriterInvalidOutputError(
             "El redactor no produjo un FinalReport válido tras el reintento de reparación.", errors=errors)

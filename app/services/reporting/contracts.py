@@ -50,6 +50,9 @@ class ReportDefinition:
     # Phase 3: the analytical period FROZEN for a scheduled run (``period_resolver.ResolvedPeriod``), taken
     # from its snapshot. ``None`` = no explicit period (manual runs: the questions say what they cover).
     period: Any = None
+    # How the run is PRESENTED (``presentation_settings.PresentationSettings``): the standard deterministic HTML by default,
+    # or an AI design over a design system. Frozen in the snapshot as the optional ``presentation`` block.
+    presentation: Any = None
 
     def __post_init__(self) -> None:
         if isinstance(self.report_id, bool) or not isinstance(self.report_id, int) or self.report_id <= 0:

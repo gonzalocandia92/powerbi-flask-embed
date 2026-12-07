@@ -10,7 +10,7 @@ evolve without touching the workflow. ``metadata["v"]`` versions that shape.
      "self_review": true,
      "run_status": "completed",
      "pdf": {"artifact_id": 345, "sha256": "...", "size_bytes": 182340},
-     "versions": {"schema": "1.3.1", "html_renderer": "html-v4", "pdf_engine": "weasyprint",
+     "versions": {"schema": "1.3.1", "html_renderer": "html-v5", "pdf_engine": "weasyprint",
                   "pdf_engine_version": "70.0", "release": "..."}}
 
 Engine identity is generic (``pdf_engine`` / ``pdf_engine_version``, as the PDF artifact records it), so

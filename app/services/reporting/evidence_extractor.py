@@ -8,8 +8,13 @@ share or a delta is in the evidence it is because the query returned it as a col
 
 Shape rules, per result:
 * one row                      -> one fact per non-null column (numbers and short text);
-* several rows                 -> one table, and, when a text column exists, one series per numeric column
-                                  labelled by the FIRST text column.
+* several rows                 -> one table, and one series per numeric column labelled by the PERIOD column
+                                  when there is one (a month ``202511`` -> ``nov 2025``, a year, an ISO date), else
+                                  by the FIRST text column (no series without a label column).
+
+A period column is recognised by its name (año, mes, periodo, fecha...) AND by every value reading as a period; a
+numeric one (``AñoMes`` = 202511) is then a label, never a series of its own. Only the series label changes: the
+table keeps the raw value.
 
 Which of these becomes a KPI, a bar chart or prose is decided later by the writer, inside the limits the
 composer gives it.
@@ -32,6 +37,9 @@ from .evidence import (
 _RATIO_HINT = re.compile(r"(%|pct|porc|share|particip|variaci|delta|crec|growth|margen|mix)", re.I)
 _COMPARISON_HINT = re.compile(r"(variaci|delta|vs\b|cambio|diferenc|crec|growth|\bdif\b)", re.I)
 _BRACKET = re.compile(r"\[([^\]]+)\]\s*$")
+_PERIOD_HINT = re.compile(r"(a[ñn]o|anio|\bmes|periodo|período|period|fecha|date|month|year|ejercicio)", re.I)
+_ISO_DATE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})(?:[T ]00:00(?::00(?:\.0+)?)?)?$")
+_MONTHS = ("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
 
 
 def _clean_label(column: str) -> str:
@@ -83,6 +91,36 @@ def _ratio_unit(label: str, values: Iterable[float | int]) -> str | None:
     return None
 
 
+def _period_labels(label: str, values: list[Any]) -> list[str] | None:
+    """Readable labels when ``label`` names a period and EVERY value reads as one; otherwise ``None``.
+
+    ``202511`` -> ``nov 2025``; ``2025`` -> ``2025``; ``2025-11-01`` -> ``nov 2025`` when every date is a first of
+    month, else ``01/11/2025``.
+    """
+    if not values or not _PERIOD_HINT.search(label):
+        return None
+    dates = [_ISO_DATE.match(v) if isinstance(v, str) else None for v in values]
+    if all(dates):
+        parts = [(int(m.group(1)), int(m.group(2)), int(m.group(3))) for m in dates]
+        if not all(1 <= month <= 12 and 1 <= day <= 31 for _, month, day in parts):
+            return None
+        if all(day == 1 for _, _, day in parts):
+            return [f"{_MONTHS[month - 1]} {year}" for year, month, _ in parts]
+        return [f"{day:02d}/{month:02d}/{year}" for year, month, day in parts]
+    out = []
+    for value in values:
+        if not _is_number(value) or not float(value).is_integer():
+            return None
+        number = int(value)
+        if 190001 <= number <= 210012 and 1 <= number % 100 <= 12:
+            out.append(f"{_MONTHS[number % 100 - 1]} {number // 100}")
+        elif 1900 <= number <= 2100:
+            out.append(str(number))
+        else:
+            return None
+    return out
+
+
 class _Builder:
     def __init__(self) -> None:
         self.facts: list[EvidenceFact] = []
@@ -126,10 +164,18 @@ class _Builder:
                    and all(r.get(c) is None or _is_number(r.get(c)) for r in rows)}
         labels = {c: _clean_label(c) for c in columns}
         self._add_table(rows, kept, numeric, labels, total_rows)
-        text_columns = [c for c in columns if c not in numeric]
-        if text_columns:
-            for column in (c for c in columns if c in numeric):
-                self._add_series(rows, text_columns[0], column, labels, total_rows)
+        period = next(((c, found) for c in columns
+                       if (found := _period_labels(labels[c], [r.get(c) for r in rows])) is not None), None)
+        if period is not None:
+            label_column, row_labels = period
+        else:
+            text_columns = [c for c in columns if c not in numeric]
+            if not text_columns:
+                return
+            label_column = text_columns[0]
+            row_labels = [str(r.get(label_column) or "(sin dato)").strip() or "(sin dato)" for r in rows]
+        for column in (c for c in columns if c in numeric and c != label_column):
+            self._add_series(rows, row_labels, label_column, column, labels, total_rows)
 
     def _add_table(self, rows, kept, numeric, labels, total_rows) -> None:
         if len(self.tables) >= MAX_TABLES_PER_SECTION:
@@ -149,16 +195,16 @@ class _Builder:
             rows=[{keys[c]: _cell(r.get(c)) for c in kept} for r in shown],
             total_rows=total_rows, truncated=truncated))
 
-    def _add_series(self, rows, label_column, value_column, labels, total_rows) -> None:
+    def _add_series(self, rows, row_labels, label_column, value_column, labels, total_rows) -> None:
         if len(self.series) >= MAX_SERIES_PER_SECTION:
             self._omitted["series"] += 1
             return
         values = [r.get(value_column) for r in rows if _is_number(r.get(value_column))]
         unit = _ratio_unit(labels[value_column], values)
         items = [
-            EvidenceSeriesItem(label=_clip(str(r.get(label_column) or "(sin dato)").strip() or "(sin dato)", 200),
+            EvidenceSeriesItem(label=_clip(row_label, 200),
                                value=r[value_column], formatted_value=format_number(r[value_column], unit))
-            for r in rows if _is_number(r.get(value_column))]
+            for r, row_label in zip(rows, row_labels) if _is_number(r.get(value_column))]
         if not items:
             return
         shown = items[:MAX_ITEMS_PER_SERIES]
