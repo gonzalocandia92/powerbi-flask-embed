@@ -28,13 +28,15 @@ from .composition_validation_v131 import validate_report_against_composition_v13
 from .figure_policy import STRICT, FigurePolicy
 from .final_report_v131 import FinalReportV131, final_report_v131_json_schema
 from .structured_writer import LLMStructuredReportWriter, _stamp_literal_notes
+from .table_policy import UNLIMITED, TablePolicy
 from .visual_content import MAX_CHART_ITEMS
 from .visual_content_v131 import ReportBlock131
 from .visual_validation_v131 import materialize_visuals_v131
 from .writer import MAX_VALIDATION_ERRORS, _strip_fences
 
 # "r2": same 1.3.1 schema and code path; the editorial policy for section layouts and repetition was added to the rules.
-STRUCTURED_WRITER_PROMPT_VERSION_131 = "structured-writer-v131.2"
+# "r3": the configured table row limit (``REPORT_TABLE_MAX_ROWS``, ``table_policy``) is stated in the rules and enforced.
+STRUCTURED_WRITER_PROMPT_VERSION_131 = "structured-writer-v131.3"
 MAX_PROMPT_FACTS = 20
 MAX_ERROR_CHARS_131 = 1600     # evidence inventories must survive into the repair message
 
@@ -93,9 +95,11 @@ PRESENTACIÓN
 """
 
 
-def build_system_prompt() -> str:
+def build_system_prompt(extra_rules: str = "") -> str:
+    """``extra_rules``: configured rules (e.g. ``TablePolicy.prompt_rule``) placed after the fixed ones."""
     schema = json.dumps(final_report_v131_json_schema(), ensure_ascii=False, separators=(",", ":"))
-    return f"{_RULES}\nSCHEMA JSON DE SALIDA (FinalReport, schema_version \"1.3.1\"):\n{schema}\n"
+    extra = f"\n{extra_rules}" if extra_rules else ""
+    return f"{_RULES}{extra}\nSCHEMA JSON DE SALIDA (FinalReport, schema_version \"1.3.1\"):\n{schema}\n"
 
 
 def build_user_message(composed: ComposedReportInput) -> str:
@@ -154,15 +158,16 @@ def _drop_unsupported_provenance(data: dict) -> None:
 
 
 def parse_structured_report_v131(text: str, composed: ComposedReportInput, figures: FigurePolicy = STRICT,
-                                 ) -> tuple[FinalReportV131 | None, list[str]]:
-    """Parse -> stamp literal notes -> materialize (cards, chart items) -> schema -> composition + figures."""
-    return parse_structured_report(text, composed, figures, model=FinalReportV131)
+                                 tables: TablePolicy = UNLIMITED) -> tuple[FinalReportV131 | None, list[str]]:
+    """Parse -> stamp literal notes -> materialize (cards, chart items) -> schema -> composition + figures + tables."""
+    return parse_structured_report(text, composed, figures, model=FinalReportV131, tables=tables)
 
 
 def parse_structured_report(text: str, composed: ComposedReportInput, figures: FigurePolicy = STRICT, *,
                             model: type[FinalReportV131] = FinalReportV131, chart_labels: bool = False,
-                            ) -> tuple[FinalReportV131 | None, list[str]]:
-    """The 1.3.x parse for ``model`` (1.3.1 or a subclass of it). ``chart_labels``: charts may select rows."""
+                            tables: TablePolicy = UNLIMITED) -> tuple[FinalReportV131 | None, list[str]]:
+    """The 1.3.x parse for ``model`` (1.3.1 or a subclass of it). ``chart_labels``: charts may select rows.
+    ``tables``: the longest table the writer may write (``REPORT_TABLE_MAX_ROWS``; no limit by default)."""
     try:
         data = json.loads(_strip_fences(text))
     except (ValueError, TypeError) as exc:
@@ -182,7 +187,8 @@ def parse_structured_report(text: str, composed: ComposedReportInput, figures: F
             path = ".".join(str(part) for part in item.get("loc", ())) or "(raíz)"
             details.append(_clip(f"{path}: {item.get('msg')}"))
         return None, details
-    errors = [_clip(error) for error in validate_report_against_composition_v131(report, composed, figures=figures)]
+    errors = [*validate_report_against_composition_v131(report, composed, figures=figures), *tables.errors(report)]
+    errors = [_clip(error) for error in errors[:MAX_VALIDATION_ERRORS]]
     return (None, errors) if errors else (report, [])
 
 
@@ -190,15 +196,17 @@ class LLMStructuredReportWriterV131(LLMStructuredReportWriter):
     report_schema_version = "1.3.1"
     prompt_version = STRUCTURED_WRITER_PROMPT_VERSION_131
 
-    def __init__(self, runtime, model, *, cache_scope=None, figures: FigurePolicy = STRICT):
+    def __init__(self, runtime, model, *, cache_scope=None, figures: FigurePolicy = STRICT,
+                 tables: TablePolicy = UNLIMITED):
         self.figures = figures
+        self.tables = tables
         super().__init__(runtime, model, cache_scope=cache_scope)
 
     def _build_system_prompt(self) -> str:
-        return build_system_prompt()
+        return build_system_prompt(self.tables.prompt_rule())
 
     def _build_user_message(self, composed: ComposedReportInput) -> str:
         return build_user_message(composed)
 
     def _parse(self, text: str, composed: ComposedReportInput):
-        return parse_structured_report_v131(text, composed, self.figures)
+        return parse_structured_report_v131(text, composed, self.figures, self.tables)
