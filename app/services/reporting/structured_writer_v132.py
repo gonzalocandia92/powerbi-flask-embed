@@ -20,8 +20,10 @@ from .composed_report import ComposedReportInput
 from .final_report_v132 import FinalReportV132, final_report_v132_json_schema
 from .structured_writer_v131 import _RULES, LLMStructuredReportWriterV131, parse_structured_report
 from .figure_policy import STRICT, FigurePolicy
+from .table_policy import UNLIMITED, TablePolicy
 
-STRUCTURED_WRITER_PROMPT_VERSION_132 = "structured-writer-v132.1"
+# ".2": the configured table row limit (``table_policy``) is stated in the rules and enforced.
+STRUCTURED_WRITER_PROMPT_VERSION_132 = "structured-writer-v132.2"
 
 _CHARTS_132 = (
     '  bar_chart: variant "bars" (proporcional al máximo), "ranking" (lista numerada con columna secundaria opcional, '
@@ -60,14 +62,16 @@ def _derive(text: str) -> str:
 RULES_132 = _derive(_RULES)
 
 
-def build_system_prompt() -> str:
+def build_system_prompt(extra_rules: str = "") -> str:
+    """``extra_rules``: configured rules (e.g. ``TablePolicy.prompt_rule``) placed after the fixed ones."""
     schema = json.dumps(final_report_v132_json_schema(), ensure_ascii=False, separators=(",", ":"))
-    return f"{RULES_132}\nSCHEMA JSON DE SALIDA (FinalReport, schema_version \"1.3.2\"):\n{schema}\n"
+    extra = f"\n{extra_rules}" if extra_rules else ""
+    return f"{RULES_132}{extra}\nSCHEMA JSON DE SALIDA (FinalReport, schema_version \"1.3.2\"):\n{schema}\n"
 
 
 def parse_structured_report_v132(text: str, composed: ComposedReportInput, figures: FigurePolicy = STRICT,
-                                 ) -> tuple[FinalReportV132 | None, list[str]]:
-    return parse_structured_report(text, composed, figures, model=FinalReportV132, chart_labels=True)
+                                 tables: TablePolicy = UNLIMITED) -> tuple[FinalReportV132 | None, list[str]]:
+    return parse_structured_report(text, composed, figures, model=FinalReportV132, chart_labels=True, tables=tables)
 
 
 class LLMStructuredReportWriterV132(LLMStructuredReportWriterV131):
@@ -75,7 +79,7 @@ class LLMStructuredReportWriterV132(LLMStructuredReportWriterV131):
     prompt_version = STRUCTURED_WRITER_PROMPT_VERSION_132
 
     def _build_system_prompt(self) -> str:
-        return build_system_prompt()
+        return build_system_prompt(self.tables.prompt_rule())
 
     def _parse(self, text: str, composed: ComposedReportInput):
-        return parse_structured_report_v132(text, composed, self.figures)
+        return parse_structured_report_v132(text, composed, self.figures, self.tables)
