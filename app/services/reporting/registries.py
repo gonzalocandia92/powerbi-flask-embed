@@ -24,13 +24,15 @@ from .final_report import FinalReport
 from .final_report_v12 import FinalReportV12
 from .final_report_v13 import FinalReportV13
 from .final_report_v131 import FinalReportV131
+from .final_report_v132 import FinalReportV132
 from .html_renderer import HtmlReportRenderer
 from .html_renderer_v2 import HtmlReportRendererV2
 from .html_renderer_v3 import HtmlReportRendererV3
 from .html_renderer_v4 import HtmlReportRendererV4
+from .html_renderer_v5 import HtmlReportRendererV5
 from .versions import (
     FINAL_REPORT_SCHEMA_1_1, FINAL_REPORT_SCHEMA_1_2, FINAL_REPORT_SCHEMA_1_3, FINAL_REPORT_SCHEMA_1_3_1,
-    HTML_RENDERER_V1, HTML_RENDERER_V2, HTML_RENDERER_V3, HTML_RENDERER_V4,
+    FINAL_REPORT_SCHEMA_1_3_2, HTML_RENDERER_V1, HTML_RENDERER_V2, HTML_RENDERER_V3, HTML_RENDERER_V4, HTML_RENDERER_V5,
 )
 
 
@@ -174,6 +176,7 @@ def build_default_final_report_schemas() -> FinalReportSchemaRegistry:
     registry.register(FINAL_REPORT_SCHEMA_1_2, FinalReportV12)  # independent contract: 1.1 is untouched
     registry.register(FINAL_REPORT_SCHEMA_1_3, FinalReportV13)  # independent contract: 1.1 / 1.2 are untouched
     registry.register(FINAL_REPORT_SCHEMA_1_3_1, FinalReportV131)  # typed evidence refs; 1.3 stays frozen
+    registry.register(FINAL_REPORT_SCHEMA_1_3_2, FinalReportV132)  # + columns / line / waterfall; 1.3.1 stays frozen
     return registry
 
 
@@ -191,10 +194,14 @@ def build_default_html_renderers() -> HtmlRendererRegistry:
     both = (FINAL_REPORT_SCHEMA_1_3, FINAL_REPORT_SCHEMA_1_3_1)
     registry.register(HTML_RENDERER_V3, HtmlReportRendererV3, schema_versions=both, default_for=both,
                       original_for=both)
-    # html-v4 presents 1.3.1 only and is its recommended renderer for NEW output; html-v3 remains its original renderer
-    # (legacy runs without stored HTML) and the renderer of every artifact stored as html-v3. 1.3 keeps html-v3.
-    registry.register(HTML_RENDERER_V4, HtmlReportRendererV4, schema_versions=(FINAL_REPORT_SCHEMA_1_3_1,),
-                      default_for=(FINAL_REPORT_SCHEMA_1_3_1,))
+    # html-v4 presents 1.3.1 only and keeps presenting every artifact stored as html-v4; html-v3 remains the original
+    # renderer of 1.3.1 (legacy runs without stored HTML) and the renderer of every artifact stored as html-v3.
+    registry.register(HTML_RENDERER_V4, HtmlReportRendererV4, schema_versions=(FINAL_REPORT_SCHEMA_1_3_1,))
+    # html-v5 ("Pulso") presents 1.3.1 and 1.3.2 and is their recommended renderer for NEW output. It is the only (so
+    # also the original) renderer of 1.3.2, whose chart variants html-v3 / html-v4 do not know. 1.3 keeps html-v3.
+    pulso = (FINAL_REPORT_SCHEMA_1_3_1, FINAL_REPORT_SCHEMA_1_3_2)
+    registry.register(HTML_RENDERER_V5, HtmlReportRendererV5, schema_versions=pulso, default_for=pulso,
+                      original_for=(FINAL_REPORT_SCHEMA_1_3_2,))
     return registry
 
 

@@ -35,6 +35,10 @@ from app.services.reporting.payloads import (
 )
 from app.services.reporting.analysis_execution import resolve_analysis_concurrency
 from app.services.reporting.pipeline_factory import build_report_pipeline
+from app.services.reporting.design_systems import DEFAULT_DESIGN_SYSTEM_ID, design_systems
+from app.services.reporting.presentation_settings import (
+    ai_presentation_enabled, parse_presentation, presentation_from_config,
+)
 from app.services.reporting.run_store import (
     TERMINAL_STATUSES, DefinitionNotRunnableError, ReportRunStore, allocate_question_key, is_valid_question_key,
 )
@@ -55,7 +59,6 @@ from app.utils.request_args import date_arg as _date_arg, int_arg as _int_arg, v
 
 bp = Blueprint("ai_reporting", __name__, url_prefix="/admin/ai-reporting")
 MAX_QUESTIONS = 20
-MAX_QUESTION_CHARS = 1000
 MAX_TITLE_CHARS = 100
 MAX_CSV_BYTES = 2 * 1024 * 1024
 TITLE_HEADERS = ("title", "titulo", "título")
@@ -159,8 +162,8 @@ def _definition_from_payload(data: dict, models: list[dict], *, reserved_keys=()
         title = row.get("title")
         if title is None or title == "":
             title = f"Pregunta {index}"
-        if not isinstance(question, str) or not 1 <= len(question.strip()) <= 1000:
-            raise ValueError(f"La pregunta {index} debe tener entre 1 y 1000 caracteres.")
+        if not isinstance(question, str) or not question.strip():
+            raise ValueError(f"La pregunta {index} no puede estar vacía.")
         if not isinstance(title, str) or not 1 <= len(title.strip()) <= 100:
             raise ValueError(f"El título de la pregunta {index} debe tener hasta 100 caracteres.")
         pins = row.get("required_skill_keys") or []
@@ -187,12 +190,14 @@ def _definition_from_payload(data: dict, models: list[dict], *, reserved_keys=()
     if structure_prompt is not None and (
             not isinstance(structure_prompt, str) or len(structure_prompt) > MAX_STRUCTURE_PROMPT_CHARS):
         raise ValueError(f"El prompt de estructura debe ser texto de hasta {MAX_STRUCTURE_PROMPT_CHARS} caracteres.")
+    presentation = parse_presentation(data.get("presentation"), design_system_ids=design_systems.ids())
     return ReportDefinition(
         report_id=report_id, name=name.strip(), questions=questions,
         analysis_model_key=model_key,
         analysis_service_tier=None if tier == "configured" else tier,
         coordination_enabled=strategy == "coordinated",
         structure_prompt=(structure_prompt.strip() or None) if structure_prompt else None,
+        presentation=presentation,
     )
 
 
@@ -228,7 +233,14 @@ def page():
         reports=ai_console.klara_enabled_reports(),
         models=models, default_model_key=default_model_key,
         luna_warning=luna_warning, max_questions=MAX_QUESTIONS,
+        presentation_options=_presentation_options(),
     )
+
+
+def _presentation_options() -> dict:
+    """What the definition form offers: the loadable design systems, and whether the kill switch is on."""
+    return {"ai_enabled": ai_presentation_enabled(current_app.config), "design_systems": design_systems.options(),
+            "default_design_system_id": DEFAULT_DESIGN_SYSTEM_ID}
 
 
 def _csv_error(message: str):
@@ -272,9 +284,6 @@ def import_questions():
                 continue  # fully blank line
             if not question:
                 errors.append(f"Fila {line_number}: la pregunta está vacía.")
-                continue
-            if len(question) > MAX_QUESTION_CHARS:
-                errors.append(f"Fila {line_number}: la pregunta supera {MAX_QUESTION_CHARS} caracteres.")
                 continue
             if len(title) > MAX_TITLE_CHARS:
                 errors.append(f"Fila {line_number}: el título supera {MAX_TITLE_CHARS} caracteres.")
@@ -390,6 +399,7 @@ def _definition_core_payload(model: AnalyticalReportDefinition) -> dict:
         "strategy": model.strategy, "analysis_model_key": model.analysis_model_key,
         "analysis_service_tier": model.analysis_service_tier or "configured",
         "structure_prompt": model.structure_prompt, "is_active": model.is_active,
+        "presentation": presentation_from_config(model.config_json).to_payload(),
         "created_at": model.created_at.isoformat() if model.created_at else None,
         "updated_at": model.updated_at.isoformat() if model.updated_at else None,
         "questions": [{
@@ -406,6 +416,7 @@ def _payload_from_definition(model: AnalyticalReportDefinition) -> dict:
         "analysis_model_key": model.analysis_model_key,
         "analysis_service_tier": model.analysis_service_tier or "configured",
         "structure_prompt": model.structure_prompt,
+        "presentation": presentation_from_config(model.config_json).to_payload(),
         "questions": [{
             "key": q.key, "title": q.title, "question": q.question,
             "required_skill_keys": list(q.required_skill_keys_json or []),
@@ -706,7 +717,7 @@ def _run_payload(run: ReportRun) -> dict:
         # Reading never renders a historical run again and never writes.
         artifacts = ArtifactService()
         final_report = artifacts.get_final_report(run.id)
-        html = artifacts.get_html(run.id)
+        html = artifacts.get_presented_html(run.id)  # the ai-html-v1 design when the run has one, else the original
         result["final_report"] = final_report.to_json() if final_report else None
         result["html"] = html.html if html else None
         result["artifacts"] = {

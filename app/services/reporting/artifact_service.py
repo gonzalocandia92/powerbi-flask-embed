@@ -14,6 +14,10 @@ Source of truth
                             regeneration that appends a new revision) and for
                             legacy runs that have no artifact (in memory, never written).
 
+    Presented HTML        = which html revision the run shows (``get_presented_html``): the run's pointer
+                            (an ``ai-html-v1`` revision saved by ``save_designed_html``) or, without one,
+                            the original. ``get_html`` keeps its own policy: the original stays revision 1.
+
     PDF artifact          = a derived, FROZEN copy of a PERSISTED html artifact (``render_and_save_pdf``
                             appends it; ``get_pdf`` returns the exact bytes after verifying their SHA-256).
                             PDF bytes are not reproducible, so a PDF is generated once and reused.
@@ -44,7 +48,8 @@ from .registries import (
     FinalReportSchemaRegistry, HtmlRendererRegistry, VersionResolutionError, final_report_schemas, html_renderers,
 )
 from .versions import (
-    ARTIFACT_FINAL_REPORT, ARTIFACT_HTML, ARTIFACT_PDF, CONTENT_TYPE_HTML, CONTENT_TYPE_JSON, CONTENT_TYPE_PDF,
+    ARTIFACT_FINAL_REPORT, ARTIFACT_HTML, ARTIFACT_PDF, ARTIFACT_PRESENTATION_LAYOUT, CONTENT_TYPE_HTML,
+    CONTENT_TYPE_JSON, CONTENT_TYPE_PDF, HTML_RENDERER_AI_V1,
 )
 
 LOG = logging.getLogger(__name__)
@@ -145,6 +150,39 @@ class ArtifactService:
             metadata["source_artifact_id"] = source.id
         return self._add(report_run_id, ARTIFACT_HTML, html, CONTENT_TYPE_HTML,
                          schema_version=schema_version, renderer_version=version, metadata=metadata)
+
+    def save_presentation_layout(self, report_run_id: str, fragment: str, *, schema_version: str | None,
+                                 layout_contract: str, extra_metadata: Mapping[str, Any] | None = None) -> ArtifactRecord:
+        """Persist the validated ``layout-v1`` fragment an AI HTML is expanded from (re-expandable)."""
+        return self._add(report_run_id, ARTIFACT_PRESENTATION_LAYOUT, fragment, CONTENT_TYPE_HTML,
+                         schema_version=schema_version, renderer_version=layout_contract,
+                         metadata={**self._metadata(), **(extra_metadata or {})})
+
+    def save_designed_html(self, report_run_id: str, html: str, *, schema_version: str | None,
+                           source: ArtifactRecord | None, layout: ArtifactRecord | None,
+                           extra_metadata: Mapping[str, Any] | None = None) -> ArtifactRecord:
+        """APPEND an ``ai-html-v1`` revision already expanded by the designer (no renderer runs here).
+
+        Same lineage fields as a rendered revision (``source_artifact_id`` = its FinalReport), so a PDF of it
+        resolves its FinalReport exactly like the standard HTML. It does not become the presented revision by
+        itself: the caller moves the run's pointer once every check passed (``set_presented_html``).
+        """
+        metadata = {**self._metadata(), **(extra_metadata or {})}
+        if source is not None:
+            metadata["source_artifact_id"] = source.id
+        if layout is not None:
+            metadata["layout_artifact_id"] = layout.id
+        return self._add(report_run_id, ARTIFACT_HTML, html, CONTENT_TYPE_HTML, schema_version=schema_version,
+                         renderer_version=HTML_RENDERER_AI_V1, metadata=metadata)
+
+    def set_presented_html(self, report_run_id: str, artifact_id: int | None) -> None:
+        """Present ``artifact_id`` (an html artifact of the run) or, with ``None``, the original again."""
+        try:
+            ok = self.store.set_presented_html(report_run_id, artifact_id)
+        except ArtifactStoreError as exc:
+            raise ArtifactPersistenceError(str(exc)) from exc
+        if not ok:
+            raise ArtifactPersistenceError(f"Artifact {artifact_id} is not an html artifact of run {report_run_id}")
 
     def render_and_save_pdf(self, report_run_id: str, *, html_artifact_id: int | None = None,
                             final_report_artifact_id: int | None = None,
@@ -286,6 +324,21 @@ class ArtifactService:
             LOG.exception("[ReportArtifact] Legacy HTML render failed run=%s", report_run_id)
             return None
 
+    def get_presented_html(self, report_run_id: str, *, persisted_only: bool = False) -> LoadedHtml | None:
+        """The HTML the run presents: its pointer when it is set and intact, otherwise ``get_html`` (the original).
+
+        A broken pointer (missing or corrupt artifact) is logged and never hides the report: the original is
+        returned instead. Pure read.
+        """
+        artifact_id = self.store.presented_html_id(report_run_id)
+        if artifact_id is not None:
+            record = self.store.get_by_id(report_run_id, artifact_id, ARTIFACT_HTML)
+            if record is not None and record.is_intact() and record.text is not None:
+                return LoadedHtml(record.text, record.schema_version, record.renderer_version, ORIGIN_ARTIFACT, record)
+            LOG.error("[ReportArtifact] Presented HTML unusable run=%s artifact=%s; using the original",
+                      report_run_id, artifact_id)
+        return self.get_html(report_run_id, persisted_only=persisted_only)
+
     def export_source(self, report_run_id: str | None, raw_final_report: Mapping[str, Any] | None) -> ExportSource:
         """Trusted inputs for a PDF: HTML is never taken from the client.
 
@@ -295,7 +348,7 @@ class ArtifactService:
         Raises ``VersionResolutionError`` / ``pydantic.ValidationError`` for an unusable report.
         """
         if report_run_id:
-            html = self.get_html(report_run_id)
+            html = self.get_presented_html(report_run_id)
             report = self.get_final_report(report_run_id)
             if html is not None and report is not None:
                 return ExportSource(report.report, html.html, report.schema_version, html.renderer_version, html.origin)

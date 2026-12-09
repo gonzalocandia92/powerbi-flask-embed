@@ -13,6 +13,8 @@ THAT item — over TYPED references (``evidence_refs``):
   variation, tables and supporting text are grounded, a hero headline does not state the opposite direction.
 
 No provenance rule was relaxed relative to 1.3; refs just became expressive enough to say what the writer means.
+How far "authorised" reaches, and whether figures are checked at all, is the injected ``FigurePolicy`` (default here:
+``STRICT``, the original per-item rule; the writer passes the configured one).
 """
 from __future__ import annotations
 
@@ -21,6 +23,7 @@ from typing import Any, Iterable
 from .composed_report import ComposedReportInput
 from .evidence_extractor import is_comparison_label
 from .evidence_refs import GUIDANCE, EvidenceResolver, FactRef, SeriesItemRef, infer_ref_type
+from .figure_policy import STRICT, FigurePolicy
 from .visual_content import MAX_CHART_ITEMS
 from .visual_validation import (
     _NUMERIC_CELL, _same_number, _ungrounded, direction_conflict, evidence_universe, number_tokens,
@@ -64,7 +67,10 @@ def _fill_card(card: Any, where: str, resolver: EvidenceResolver, errors: list[s
             card[value_field] = resolved.formatted
 
 
-def _fill_chart(chart: dict, where: str, resolver: EvidenceResolver, errors: list[str]) -> None:
+def _fill_chart(chart: dict, where: str, resolver: EvidenceResolver, errors: list[str],
+                chart_labels: bool = False) -> None:
+    # ``labels`` (1.3.2 writers only): which rows of the series to show, in this order. Consumed here, never stored.
+    selection = chart.pop("labels", None) if chart_labels else None
     if "series_ref" not in chart or chart.get("series_ref") is None:
         errors.append(f"{where}.series_ref: un bar_chart necesita un SeriesRef (type 'series'). {GUIDANCE}")
         return
@@ -79,11 +85,25 @@ def _fill_chart(chart: dict, where: str, resolver: EvidenceResolver, errors: lis
         errors.append(primary.error)
         return
     if not chart.get("items"):
+        rows = primary.series.items[:MAX_CHART_ITEMS]
+        if selection:
+            if not isinstance(selection, list) or not all(isinstance(label, str) for label in selection):
+                errors.append(f"{where}.labels: debe ser una lista de etiquetas de la serie.")
+                return
+            by_name = {}
+            for row in primary.series.items:
+                by_name.setdefault(row.label, row)
+            missing = [label for label in selection if label not in by_name]
+            if missing:
+                errors.append(f"{where}.labels: {missing} no existen en la serie {primary.series.key!r}; etiquetas "
+                              f"disponibles: {list(by_name)[:MAX_CHART_ITEMS]}.")
+                return
+            rows = [by_name[label] for label in selection][:MAX_CHART_ITEMS]
         by_label = {i.label: i.formatted_value for i in secondary.series.items} if secondary and secondary.ok else {}
         chart["items"] = [
             {"label": i.label, "value": i.value, "formatted_value": i.formatted_value,
              **({"secondary_formatted_value": by_label[i.label]} if i.label in by_label else {})}
-            for i in primary.series.items[:MAX_CHART_ITEMS]]
+            for i in rows]
 
 
 def _declared_sources(section: dict) -> list[str]:
@@ -112,8 +132,12 @@ def _declared_sources(section: dict) -> list[str]:
     return found
 
 
-def materialize_visuals_v131(data: dict, composed: ComposedReportInput) -> list[str]:
-    """Fill what the system knows (card figures, chart items) in place; return type-aware errors for bad refs."""
+def materialize_visuals_v131(data: dict, composed: ComposedReportInput,
+                             figures: FigurePolicy = STRICT, *, chart_labels: bool = False) -> list[str]:
+    """Fill what the system knows (card figures, chart items) in place; return type-aware errors for bad refs.
+
+    ``chart_labels`` (FinalReport 1.3.2): a chart may name the rows it shows (``labels``) instead of all of them.
+    """
     errors: list[str] = []
     items = data.get("items")
     if not isinstance(items, list):
@@ -121,7 +145,8 @@ def materialize_visuals_v131(data: dict, composed: ComposedReportInput) -> list[
     for index, (want, got) in enumerate(zip(composed.items, items)):
         if not isinstance(got, dict):
             continue
-        resolver = EvidenceResolver(composed.evidence_by_key(), composed.item_ok_keys(index))
+        allowed = figures.allowed_keys(composed, index)
+        resolver = EvidenceResolver(composed.evidence_by_key(), allowed)
         where = f"items[{index}]"
         if want.type == "executive_summary":
             _fill_card(got.get("highlight"), f"{where}.highlight", resolver, errors)
@@ -132,7 +157,7 @@ def materialize_visuals_v131(data: dict, composed: ComposedReportInput) -> list[
             # A section's own provenance is the union of what its blocks declare (each key is still validated
             # against the item's authorised evidence): writers often cite sources on blocks and forget the section.
             if got.get("status", "ok") == "ok" and not got.get("source_section_keys"):
-                got["source_section_keys"] = [k for k in _declared_sources(got) if k in composed.item_ok_keys(index)]
+                got["source_section_keys"] = [k for k in _declared_sources(got) if k in allowed]
             for slot in ("blocks", "secondary_blocks"):
                 for position, block in enumerate(got.get(slot) or []):
                     if not isinstance(block, dict):
@@ -145,16 +170,17 @@ def materialize_visuals_v131(data: dict, composed: ComposedReportInput) -> list[
                         _fill_card(block.get("stat"), f"{at}.stat", resolver, errors,
                                    inherited=block.get("source_section_keys"))
                     elif block.get("type") == "bar_chart":
-                        _fill_chart(block, at, resolver, errors)
+                        _fill_chart(block, at, resolver, errors, chart_labels)
     return errors
 
 
 # ── validation ──────────────────────────────────────────────────────────────────────────────────
 
 class _Ctx:
-    def __init__(self, composed: ComposedReportInput, index: int):
-        self.composed, self.index = composed, index
-        self.allowed = composed.item_ok_keys(index)
+    def __init__(self, composed: ComposedReportInput, index: int, figures: FigurePolicy = STRICT):
+        self.composed, self.index, self.figures = composed, index, figures
+        self.checks = figures.checks_figures
+        self.allowed = figures.allowed_keys(composed, index)
         self.records = composed.evidence_by_key()
         self.resolver = EvidenceResolver(self.records, self.allowed)
         self.universe = evidence_universe(self.records[k] for k in self.allowed if k in self.records)
@@ -171,7 +197,7 @@ class _Ctx:
                      f"{sorted(self.allowed)}.")
 
     def cited(self, where: str, ref, cited: Iterable[str]) -> None:
-        if ref.section_key not in set(cited):
+        if self.checks and ref.section_key not in set(cited):
             self.err(where, f"{ref.section_key!r} debe figurar en source_section_keys.")
 
 
@@ -188,10 +214,10 @@ def _check_figure(ctx: _Ctx, where: str, ref, text: str | None, cited, *, field:
             return None
         ctx.cited(f"{where}.{field}_ref", ref, cited)
         shown = resolved.formatted
-        if text is not None and not (shown in text if contains else _matches_display(text, shown)):
+        if ctx.checks and text is not None and not (shown in text if contains else _matches_display(text, shown)):
             ctx.err(f"{where}.{field}", f"debe {'contener' if contains else 'ser'} el valor de la evidencia ({shown!r}).")
         return resolved
-    if text:
+    if text and ctx.checks:
         bad = _ungrounded(text, ctx.universe)
         if bad:
             ctx.err(f"{where}.{field}", f"cifras sin respaldo en la evidencia autorizada: {bad}.")
@@ -215,9 +241,9 @@ def _check_card(ctx: _Ctx, where: str, card) -> None:
     _check_figure(ctx, where, card.secondary_value_ref, card.secondary_value, card.source_section_keys,
                   field="secondary_value", contains=True)
     signed = _signed_comparison(resolved)
-    if signed and card.trend in ("up", "down") and (card.trend == "up") != (signed > 0):
+    if ctx.checks and signed and card.trend in ("up", "down") and (card.trend == "up") != (signed > 0):
         ctx.err(f"{where}.trend", f"contradice el signo de la evidencia ({resolved.formatted}).")
-    if card.supporting_text:
+    if ctx.checks and card.supporting_text:
         bad = _ungrounded(card.supporting_text, ctx.universe)
         if bad:
             ctx.err(f"{where}.supporting_text", f"cifras sin respaldo en la evidencia autorizada: {bad}.")
@@ -241,7 +267,7 @@ def _check_chart(ctx: _Ctx, where: str, chart) -> None:
     elif any(item.secondary_formatted_value for item in chart.items):
         ctx.err(f"{where}.items", "secondary_formatted_value requiere secondary_series_ref.")
     series = primary.series
-    for position, item in enumerate(chart.items):
+    for position, item in enumerate(chart.items if ctx.checks else ()):
         at = f"{where}.items[{position}]"
         match = [s for s in series.items if s.label == item.label]
         if not match:
@@ -258,6 +284,8 @@ def _check_chart(ctx: _Ctx, where: str, chart) -> None:
 
 
 def _check_table(ctx: _Ctx, where: str, table) -> None:
+    if not ctx.checks:
+        return
     for r, row in enumerate(table.rows):
         for column, cell in row.items():
             if _NUMERIC_CELL.match(cell.strip() or "x") and any(c.isdigit() for c in cell):
@@ -282,8 +310,9 @@ def _check_block(ctx: _Ctx, where: str, block) -> None:
         _check_table(ctx, where, block)
 
 
-def validate_item_visuals_v131(item, index: int, composed: ComposedReportInput) -> list[str]:
-    ctx = _Ctx(composed, index)
+def validate_item_visuals_v131(item, index: int, composed: ComposedReportInput,
+                              figures: FigurePolicy = STRICT) -> list[str]:
+    ctx = _Ctx(composed, index, figures)
     where = f"items[{index}]"
     if item.type == "section" and item.status == "ok":
         for slot, blocks in (("blocks", item.blocks), ("secondary_blocks", item.secondary_blocks)):
@@ -302,7 +331,7 @@ def validate_item_visuals_v131(item, index: int, composed: ComposedReportInput) 
                           highlight.source_section_keys, field="value")
             cited |= set(highlight.source_section_keys)
         facts = [f for key in cited if key in ctx.records for f in ctx.records[key].facts]
-        for field, text in (("headline", item.headline), ("deck", item.deck or "")):
+        for field, text in (("headline", item.headline), ("deck", item.deck or "")) if ctx.checks else ():
             conflict = direction_conflict(text, facts)
             if conflict:
                 ctx.err(f"{where}.{field}", f"{conflict}.")

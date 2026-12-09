@@ -108,8 +108,24 @@ AKLARA_EDITORIAL = ReportTheme(
 # ``aklara-editorial`` stays untouched for the historical html-v3.
 AKLARA_EDITORIAL_V2 = replace(AKLARA_EDITORIAL, theme_id="aklara-editorial-v2", feature_columns="1.30fr 0.90fr")
 
+# html-v5 ("Pulso") theme: dark cover, violet accents. Inter for text (installed in the PDF image) and Fraunces for
+# headlines, section titles and big figures: it travels inside the HTML (``report_fonts``), so the PDF never falls
+# back to Liberation Serif the way Georgia did. Text colors keep AA contrast on white.
+AKLARA_PULSO = ReportTheme(
+    theme_id="aklara-pulso",
+    ink="#1d1b3a", muted="#6b7280", paper="#f3f2fa", surface="#ffffff", surface_alt="#faf9ff",
+    primary="#6d5ce8", primary_soft="#ede9fe", accent="#a78bfa",
+    danger="#be123c", danger_soft="#ffe4e6", warning="#b45309", warning_soft="#fef3c7",
+    success="#15803d", success_soft="#dcfce7", info="#4338ca", info_soft="#e0e7ff",
+    border="#e7e5f5", hero_ink="#ffffff", hero_background="#141238",
+    font_body="Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif",
+    font_display="Fraunces, Georgia, 'Times New Roman', serif",
+    base_font_px=15, hero_font_px=40, heading_font_px=26, feature_columns="1.35fr 0.90fr", radius_px=12,
+)
+
 _THEMES: dict[str, ReportTheme] = {AKLARA_EDITORIAL.theme_id: AKLARA_EDITORIAL,
-                                   AKLARA_EDITORIAL_V2.theme_id: AKLARA_EDITORIAL_V2}
+                                   AKLARA_EDITORIAL_V2.theme_id: AKLARA_EDITORIAL_V2,
+                                   AKLARA_PULSO.theme_id: AKLARA_PULSO}
 DEFAULT_THEME_ID = AKLARA_EDITORIAL.theme_id
 
 

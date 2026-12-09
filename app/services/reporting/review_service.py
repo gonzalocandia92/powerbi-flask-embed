@@ -238,7 +238,8 @@ class ReviewService:
 
     def _prepare_owned(self, run: RunView, review: ReviewView) -> ReviewView:
         """Generate (or reuse) the PDF and pin the exact artifacts. Runs only while holding the lease."""
-        html = self.artifacts.get_html(run.id, persisted_only=True)
+        # The PRESENTED revision (an ai-html-v1 design, or the original): what the reviewer approves is what is sent.
+        html = self.artifacts.get_presented_html(run.id, persisted_only=True)
         if html is None or html.artifact is None:
             raise ReviewPdfError(PdfSourceUnavailableError())
         html_id = html.artifact.id

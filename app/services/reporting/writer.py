@@ -31,7 +31,10 @@ WRITER_ROLE = "report_writer"
 WRITER_STAGE = "writing"
 MAX_VALIDATION_ERRORS = 20
 MAX_ERROR_CHARS = 300
-MAX_REPAIR_ECHO_CHARS = 60_000
+# The repair turn echoes the writer's previous answer WHOLE. A cut copy is worse than none: the model sees a JSON
+# fragment and rewrites a shorter report from it (seen on a 17-question run: 22k tokens out, then 7.8k with new
+# mistakes). Above this cap (far beyond any configured output limit) the answer is left out instead of cut.
+MAX_REPAIR_ECHO_CHARS = 600_000
 MAX_REPAIR_RETRIES = 1
 
 
@@ -101,6 +104,10 @@ class ReportWriter(Protocol):  # legacy: ReportDraft -> FinalReport 1.1 (see str
                     on_attempt: WriterAttemptHook | None = None) -> FinalReport: ...
 
 
+# Recovered errors that mean an ``ok`` section answered only part of its question (tool budget exhausted).
+PARTIAL_RESULT_REASONS = frozenset({"tool_round_limit"})
+
+
 # ------------------------------------------------------------------------------ prompt
 _RULES = """\
 Sos el redactor de informes ejecutivos de KLARA. Recibís un ReportDraft: respuestas analíticas ya calculadas y verificadas. Tu única tarea es seleccionar, sintetizar y estructurar esa información para producir un informe claro para el cliente final.
@@ -123,6 +130,7 @@ REGLAS DE CONTENIDO
 - Cada KPI.value debe ser una cifra literal presente en el ReportDraft.
 - period: completá label/start/end/comparison_label sólo si surgen explícitamente de las respuestas. Si no están respaldados, dejá null. Nunca inventes fechas.
 - Si una sección del draft tiene status="failed", no inventes su análisis. Sólo podés mencionarla de forma neutra en notes para indicar que ese análisis no estuvo disponible, sin detalles técnicos.
+- Si una sección tiene completeness="partial", su answer cubre sólo parte de lo pedido. Usá únicamente lo que esa answer reporta, no completes lo faltante y no la presentes como completa; podés aclarar de forma neutra en notes qué quedó sin calcular.
 
 REGLAS DE NO REDUNDANCIA
 - Cada sección debe tener una función clara:
@@ -251,6 +259,9 @@ def compact_draft(draft: ReportDraft) -> dict[str, Any]:
             item["related_section_keys"] = list(section.related_section_keys)
         if section.semantic_notes:
             item["semantic_notes"] = list(section.semantic_notes)
+        if any(isinstance(error, dict) and error.get("reason") in PARTIAL_RESULT_REASONS
+               for error in section.recovered_errors):
+            item["completeness"] = "partial"
         sections.append(item)
     return {
         "report_name": draft.name,
@@ -312,6 +323,20 @@ def parse_final_report(
         return None, [_clip("source_section_keys de notes referencia secciones inexistentes del ReportDraft: "
                             + ", ".join(unknown_notes[:20]) + ". Keys válidas: " + ", ".join(sorted(all_keys)))]
     return report, []
+
+
+def repair_conversation(first: LLMMessage, previous: str | None, instruction: str) -> list[LLMMessage]:
+    """The messages of a repair turn: the original request, the previous answer and what to fix.
+
+    The previous answer goes back complete, never truncated. If it is too long to echo, the model is told so in a
+    single user turn (the original request plus the instruction) and writes the whole document again.
+    """
+    text = previous or ""
+    if len(text) <= MAX_REPAIR_ECHO_CHARS:
+        return [first, LLMMessage("assistant", text), LLMMessage("user", instruction)]
+    note = ("\n\nTu respuesta anterior a este pedido era demasiado larga para reenviártela y no cumplía el contrato. "
+            "Escribí el documento completo de nuevo teniendo en cuenta esto:\n" + instruction)
+    return [LLMMessage(first.role, first.text + note)]
 
 
 def _repair_message(errors: list[str]) -> str:
@@ -393,7 +418,8 @@ class LLMReportWriter:
         valid_keys, failed_keys_list = source_section_keys(draft)
         ok_keys = set(valid_keys)
         failed_keys = set(failed_keys_list)
-        messages = [LLMMessage("user", json.dumps(payload, ensure_ascii=False))]
+        first = LLMMessage("user", json.dumps(payload, ensure_ascii=False))
+        messages = [first]
         with _stage_observation(draft):
             errors: list[str] = []
             for attempt in range(1, MAX_REPAIR_RETRIES + 2):
@@ -413,8 +439,6 @@ class LLMReportWriter:
                 if report is not None:
                     return report
                 # One repair retry: the invalid output plus only the schema errors.
-                messages = [messages[0],
-                            LLMMessage("assistant", (response.text or "")[:MAX_REPAIR_ECHO_CHARS]),
-                            LLMMessage("user", _repair_message(errors))]
+                messages = repair_conversation(first, response.text, _repair_message(errors))
         raise ReportWriterInvalidOutputError(
             "El redactor no produjo un FinalReport válido tras el reintento de reparación.", errors=errors)

@@ -17,9 +17,12 @@ from app.services.llm import LiteLLMRuntime
 from app.services.llm.contracts import report_cache_scope
 from app.services.llm.profiles import PROFILES
 
+from .figure_policy import figure_policy_from
+from .table_policy import table_policy_from
 from .structured_writer import LLMStructuredReportWriter
 from .structured_writer_v13 import LLMStructuredReportWriterV13
 from .structured_writer_v131 import LLMStructuredReportWriterV131
+from .structured_writer_v132 import LLMStructuredReportWriterV132
 from .writer import (
     WRITER_ROLE, LLMReportWriter, ReportWriterConfigurationError,
 )
@@ -85,7 +88,19 @@ def resolve_structured_report_writer_v13(config: dict[str, Any], report_id: int,
 
 def resolve_structured_report_writer_v131(config: dict[str, Any], report_id: int, *,
                                           runtime=None) -> LLMStructuredReportWriterV131:
-    """Same preflight and role, building the 1.3.1 (typed evidence references) STRUCTURED writer."""
+    """Same preflight and role, building the 1.3.1 (typed evidence references) STRUCTURED writer, with the
+    configured figure check (``REPORT_FIGURE_CHECK``: item | report | off, default off)."""
     report, model, empresa_id = _resolve_writer_model(config, report_id)
     runtime = runtime or LiteLLMRuntime(cost_resolver=ai_billing.generation_cost_details)
-    return LLMStructuredReportWriterV131(runtime, model, cache_scope=report_cache_scope(empresa_id, report.id))
+    return LLMStructuredReportWriterV131(runtime, model, cache_scope=report_cache_scope(empresa_id, report.id),
+                                         figures=figure_policy_from(config), tables=table_policy_from(config))
+
+
+def resolve_structured_report_writer_v132(config: dict[str, Any], report_id: int, *,
+                                          runtime=None) -> LLMStructuredReportWriterV132:
+    """The 1.3.1 preflight, role, figure check and table row limit (``REPORT_TABLE_MAX_ROWS``), building the 1.3.2
+    writer (+ columns / line / waterfall)."""
+    report, model, empresa_id = _resolve_writer_model(config, report_id)
+    runtime = runtime or LiteLLMRuntime(cost_resolver=ai_billing.generation_cost_details)
+    return LLMStructuredReportWriterV132(runtime, model, cache_scope=report_cache_scope(empresa_id, report.id),
+                                         figures=figure_policy_from(config), tables=table_policy_from(config))

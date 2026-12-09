@@ -421,6 +421,8 @@ def build_catalog_resolver(settings, *, report_id=None, empresa_id=None, selecti
             # V1.3: optional too. Unassigned => compiling a structure_prompt degrades to the
             # default structure (never blocks saving a definition or running a report).
             "structure_planner": "disabled",
+            # AI presentation: optional. Unassigned => the run presents the standard HTML (the designer never blocks a report).
+            "report_designer": "disabled",
         },
     )
 
