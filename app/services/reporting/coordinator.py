@@ -27,8 +27,9 @@ from app.services.semantic_notes import normalize_semantic_notes
 
 from .contracts import ReportDraft
 from .coordinator_contracts import (
-    CoordinatorConstraints, CoordinatorDecision, CoordinatorInput, CoordinatorSection,
-    CoordinatorSemanticNote, coordinator_decision_json_schema,
+    MAX_ALREADY_ASKED, MAX_ANSWER_CHARS, MAX_INPUT_SECTIONS, MAX_SECTION_NOTES, MAX_SEMANTIC_CONTEXT,
+    MAX_SHORT_TEXT_CHARS, MAX_TITLE_CHARS, CoordinatorConstraints, CoordinatorDecision, CoordinatorInput,
+    CoordinatorSection, CoordinatorSemanticNote, coordinator_decision_json_schema,
 )
 
 LOG = logging.getLogger(__name__)
@@ -176,6 +177,24 @@ def build_system_prompt() -> str:
     return f"{_RULES}\nSCHEMA JSON DE SALIDA (CoordinatorDecision):\n{schema}\n"
 
 
+_CLIP_MARK = " […] "
+
+
+def clip_text(text: str, limit: int) -> str:
+    """``text`` within ``limit`` characters, keeping its start and (mostly) its end.
+
+    Definition questions have no length limit and usually open with a shared preamble (period, currency,
+    definitions) and end with what they specifically ask, so the tail is worth more than the middle.
+    """
+    text = (text or "").strip()
+    if len(text) <= limit:
+        return text
+    room = limit - len(_CLIP_MARK)
+    head = room // 3
+    tail = room - head
+    return text[:head].rstrip() + _CLIP_MARK + text[-tail:].lstrip()
+
+
 def build_coordinator_input(draft: ReportDraft) -> CoordinatorInput:
     """Compact, redacted view of a ``ReportDraft`` for the coordinator.
 
@@ -183,29 +202,36 @@ def build_coordinator_input(draft: ReportDraft) -> CoordinatorInput:
     payload -- exactly like ``writer.compact_draft`` -- and additionally already
     lists every question asked so far (definition + any prior extra) so the
     coordinator cannot ask for the same thing twice.
+
+    Every text and list is fitted to the contract's limits (``clip_text``): the
+    draft is the user's content, unbounded, and must never make the coordinator's
+    input invalid.
     """
     sections = []
-    for section in draft.sections:
+    for section in draft.sections[:MAX_INPUT_SECTIONS]:
+        common = {"key": section.key, "title": clip_text(section.title, MAX_TITLE_CHARS),
+                  "question": clip_text(section.question, MAX_SHORT_TEXT_CHARS)}
         if section.had_error:
-            sections.append(CoordinatorSection(
-                key=section.key, title=section.title, question=section.question, status="failed"))
+            sections.append(CoordinatorSection(**common, status="failed"))
         else:
             sections.append(CoordinatorSection(
-                key=section.key, title=section.title, question=section.question, status="ok",
-                answer=section.answer, semantic_notes=list(section.semantic_notes)))
+                **common, status="ok", answer=clip_text(section.answer, MAX_ANSWER_CHARS),
+                semantic_notes=[clip_text(note, MAX_SHORT_TEXT_CHARS)
+                                for note in section.semantic_notes[:MAX_SECTION_NOTES]]))
     notes_by_text: dict[str, list[str]] = {}
-    for section in draft.sections:
+    for section in draft.sections[:MAX_INPUT_SECTIONS]:
         if section.had_error:
             continue
         for note in section.semantic_notes:
-            notes_by_text.setdefault(note, []).append(section.key)
+            notes_by_text.setdefault(clip_text(note, MAX_SHORT_TEXT_CHARS), []).append(section.key)
     semantic_context = [
         CoordinatorSemanticNote(text=text, source_section_keys=keys)
-        for text, keys in notes_by_text.items()
-    ]
-    already_asked = normalize_semantic_notes([section.question for section in draft.sections])
+        for text, keys in notes_by_text.items() if text
+    ][:MAX_SEMANTIC_CONTEXT]
+    already_asked = normalize_semantic_notes(
+        [clip_text(section.question, MAX_SHORT_TEXT_CHARS) for section in draft.sections])[:MAX_ALREADY_ASKED]
     return CoordinatorInput(
-        report_name=draft.name, report_run_id=draft.report_run_id, sections=sections,
+        report_name=clip_text(draft.name, MAX_TITLE_CHARS), report_run_id=draft.report_run_id, sections=sections,
         semantic_context=semantic_context,
         constraints=CoordinatorConstraints(already_asked_questions=already_asked),
     )
