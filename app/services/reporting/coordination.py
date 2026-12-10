@@ -29,6 +29,10 @@ from .extra_analysis import run_analysis
 
 LOG = logging.getLogger(__name__)
 
+# Codes for failures that are not a ``CoordinatorError`` (those carry their own ``code``).
+CODE_INVALID_INPUT = "report_coordinator_invalid_input"
+CODE_UNEXPECTED = "report_coordinator_unexpected_error"
+
 CoordinatorUsageRecorder = Callable[[str, dict[str, Any]], Awaitable[None] | None]
 ExtraAnalysisUsageRecorder = Callable[[ReportSection], Awaitable[None] | None]
 CoordinatorResolver = Callable[[], ReportCoordinator]
@@ -80,8 +84,18 @@ class CoordinationRunner:
             LOG.warning("Report coordinator could not be resolved run=%s code=%s",
                        draft.report_run_id, exc.code)
             return outcome
+        except Exception:  # noqa: BLE001 - the coordinator is optional: nothing about it may fail the run
+            LOG.exception("Report coordinator resolution failed unexpectedly run=%s", draft.report_run_id)
+            outcome.coordinator_error = {"code": CODE_UNEXPECTED, "message": "El coordinator no pudo prepararse."}
+            return outcome
 
-        coordinator_input = build_coordinator_input(draft)
+        try:
+            coordinator_input = build_coordinator_input(draft)
+        except Exception:  # noqa: BLE001 - same: a draft the contract rejects skips coordination, keeps the draft
+            LOG.exception("Report coordinator input could not be built run=%s", draft.report_run_id)
+            outcome.coordinator_error = {"code": CODE_INVALID_INPUT,
+                                         "message": "El borrador no entra en la entrada del coordinator."}
+            return outcome
 
         async def on_attempt(attempt: CoordinatorAttempt) -> None:
             outcome.attempts.append(attempt.summary())
@@ -100,6 +114,11 @@ class CoordinationRunner:
             outcome.ran = True
             outcome.coordinator_error = {"code": exc.code, "message": str(exc)}
             LOG.warning("Report coordinator failed safely run=%s code=%s", draft.report_run_id, exc.code)
+            return outcome
+        except Exception:  # noqa: BLE001 - an unexpected coordinator bug never invalidates the draft
+            LOG.exception("Report coordinator failed unexpectedly run=%s", draft.report_run_id)
+            outcome.ran = True
+            outcome.coordinator_error = {"code": CODE_UNEXPECTED, "message": "El coordinator falló de forma inesperada."}
             return outcome
 
         outcome.ran = True
