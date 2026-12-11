@@ -8,6 +8,7 @@ PUBLIC_FAILURE_REASONS = frozenset({
     "dax_generation_failed", "dax_query_empty", "dax_execution_exception",
     "tool_round_limit", "dax_error_limit", "unsupported_tool", "semantic_model_unavailable",
     "agent_execution_exception", "pinned_skill_unavailable", "pinned_skill_resolution_failed",
+    "context_unavailable",
 })
 
 

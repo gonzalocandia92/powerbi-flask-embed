@@ -11,7 +11,7 @@ import inspect
 from contextlib import AbstractContextManager, nullcontext
 from typing import Awaitable, Callable, Iterable
 
-from app.services.analytics import AnalyticsError, AnalyticsExecutor, AnalyticsRequest
+from app.services.analytics import AnalyticsError, AnalyticsExecutor, AnalyticsRequest, AnalyticsUnavailableError
 
 from .analysis_execution import AnalysisExecutionStrategy, AnalysisStats, SequentialAnalysisExecution
 from .analytics_bridge import section_from_exception, section_from_result
@@ -112,6 +112,12 @@ class ReportGenerator:
         )
         try:
             result = await self.analytics.execute(request)
+        except AnalyticsUnavailableError as exc:
+            # The database stayed unreachable through every retry: THIS question fails, the others go on.
+            return section_from_exception(
+                key=question.key, title=question.title, question=question.question,
+                exc=exc, report_run_id=report_run_id, failure_reason="context_unavailable",
+            )
         except AnalyticsError:
             # Preflight, credentials, billing and model configuration are global.
             raise

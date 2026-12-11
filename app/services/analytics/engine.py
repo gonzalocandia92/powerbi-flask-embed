@@ -5,7 +5,8 @@ import asyncio
 from dataclasses import replace
 from typing import Any
 import requests
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import DisconnectionError, OperationalError, SQLAlchemyError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
 from app import db
 from app.models import Report
@@ -28,11 +29,21 @@ from .contracts import (
     AnalyticsReportNotFoundError,
     AnalyticsRequest,
     AnalyticsResult,
+    AnalyticsUnavailableError,
     PreparedAnalyticsExecution,
 )
 
 
 MAX_REQUIRED_SKILLS = 10
+
+
+def _is_unreachable(exc: SQLAlchemyError) -> bool:
+    """The database did not answer (no free slot, refused or dropped connection, pool timeout): transient.
+
+    Any other SQL error (a bad query, a constraint) is a real defect and stays a configuration error.
+    """
+    return isinstance(exc, (OperationalError, DisconnectionError, PoolTimeoutError)) or bool(
+        getattr(exc, "connection_invalidated", False))
 
 
 class KlaraAnalyticsEngine:
@@ -126,6 +137,17 @@ class KlaraAnalyticsEngine:
 
     def _prepare_sync(self, request: AnalyticsRequest) -> PreparedAnalyticsExecution:
         """Resolve network and database backed context off the event loop."""
+        try:
+            return self._resolve_context(request)
+        except SQLAlchemyError:
+            # Leave the session usable: a retry of this preparation (same scope) must not inherit the failure.
+            try:
+                db.session.rollback()
+            except SQLAlchemyError:
+                pass
+            raise
+
+    def _resolve_context(self, request: AnalyticsRequest) -> PreparedAnalyticsExecution:
         report = db.session.get(Report, request.report_id)
         if report is None:
             raise AnalyticsReportNotFoundError(f"Report not found: {request.report_id}")
@@ -239,7 +261,9 @@ class KlaraAnalyticsEngine:
         try:
             return await asyncio.to_thread(self._prepare_sync, request)
         except SQLAlchemyError as exc:
-            raise AnalyticsConfigurationError("Analytical context database is unavailable") from exc
+            if _is_unreachable(exc):
+                raise AnalyticsUnavailableError("Analytical context database is unavailable") from exc
+            raise AnalyticsConfigurationError("Analytical context database query failed") from exc
 
     async def execute_prepared(
         self,
