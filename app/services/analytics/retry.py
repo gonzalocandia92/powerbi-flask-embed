@@ -5,6 +5,8 @@ Responsibilities are split on purpose:
 * ``AnalyticsRetryPolicy``        decides IF a failed result deserves another attempt and HOW LONG to wait. It only
                                   reads the normalized ``AnalyticsResult.failure``; it knows no provider, SDK or HTTP
                                   detail. A future policy (e.g. attempt 3 on another tier/model) replaces it.
+* ``PreparationRetryPolicy``      how long to wait before repeating a PREPARATION that could not reach its database
+                                  (``AnalyticsUnavailableError``). No model was called yet, so nothing is spent.
 * ``RetryingAnalyticsExecutor``   decorator that implements ``AnalyticsExecutor`` and drives the attempts. Consumers
                                   (Reporting) keep depending on ``AnalyticsExecutor`` only.
 
@@ -20,12 +22,14 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import random as _random
 from dataclasses import replace
-from typing import Any, Awaitable, Callable, Mapping, Protocol
+from typing import Any, Awaitable, Callable, Mapping, Protocol, Sequence
 
 from .contracts import (
     AnalyticsRequest,
     AnalyticsResult,
+    AnalyticsUnavailableError,
     PreparedAnalyticsExecution,
 )
 
@@ -38,6 +42,12 @@ DEFAULT_RETRY_BASE_DELAY_SECONDS = 5.0
 # Hard ceilings: unbounded retries / waits are never a valid configuration.
 MAX_RETRY_ATTEMPTS_LIMIT = 5
 MAX_RETRY_DELAY_SECONDS_LIMIT = 120.0
+
+# A preparation that cannot reach its database (see ``PreparationRetryPolicy``).
+ENV_PREPARE_RETRY_DELAYS = "REPORT_PREPARE_RETRY_DELAYS"
+DEFAULT_PREPARE_RETRY_DELAYS_SECONDS = (5.0, 15.0, 30.0, 60.0, 90.0)
+DEFAULT_PREPARE_RETRY_JITTER = 0.2
+MAX_PREPARE_RETRIES = 5
 
 # Scopes whose transient failures justify repeating the whole execution.
 RETRYABLE_FAILURE_SCOPES = frozenset({"main_model", "schema_retrieval"})
@@ -74,6 +84,52 @@ class TransientFailureRetryPolicy:
     def delay_seconds(self, attempt: int) -> float:
         # Constant for now; exponential backoff / jitter would only change this method.
         return self.base_delay_seconds
+
+
+class PreparationRetryPolicy:
+    """Waits before repeating a preparation that could not reach its database (``AnalyticsUnavailableError``).
+
+    A saturated Postgres ("remaining connection slots are reserved") lasted minutes in run 3d2c9dd4, so the waits
+    grow (5, 15, 30, 60, 90 s by default: about 3 minutes). Each wait varies by +-``jitter`` so questions running
+    side by side do not all knock again at the same instant. Nothing is spent while waiting: no model was called.
+    """
+
+    def __init__(self, delays_seconds: Sequence[float] = DEFAULT_PREPARE_RETRY_DELAYS_SECONDS, *,
+                 jitter: float = DEFAULT_PREPARE_RETRY_JITTER, random: Callable[[], float] = _random.random):
+        delays = [min(max(float(delay), 0.0), MAX_RETRY_DELAY_SECONDS_LIMIT) for delay in delays_seconds]
+        self.delays_seconds = tuple(delays[:MAX_PREPARE_RETRIES])
+        self.jitter = min(max(float(jitter), 0.0), 1.0)
+        self._random = random
+
+    @property
+    def max_retries(self) -> int:
+        return len(self.delays_seconds)
+
+    def delay_seconds(self, retry: int) -> float:
+        """Wait before the 1-based ``retry``."""
+        base = self.delays_seconds[retry - 1]
+        return max(0.0, base * (1 + self.jitter * (2 * self._random() - 1)))
+
+
+def _parse_delays(raw: Any) -> tuple[float, ...]:
+    values = [part.strip() for part in str(raw).split(",") if part.strip()]
+    delays = tuple(float(value) for value in values)
+    if any(delay != delay for delay in delays):  # NaN
+        raise ValueError
+    return () if delays == (0.0,) else delays
+
+
+def build_preparation_retry_policy(config: Mapping[str, Any] | None = None) -> PreparationRetryPolicy:
+    """``REPORT_PREPARE_RETRY_DELAYS`` (app config, then environment): comma-separated seconds, one per retry;
+    ``0`` disables. Invalid values fall back to the defaults; values over the ceilings are clamped."""
+    raw = _read_setting(config, ENV_PREPARE_RETRY_DELAYS)
+    delays = DEFAULT_PREPARE_RETRY_DELAYS_SECONDS
+    if raw not in (None, ""):
+        try:
+            delays = _parse_delays(raw)
+        except ValueError:
+            LOG.warning("Invalid %s ignored; using %s", ENV_PREPARE_RETRY_DELAYS, delays)
+    return PreparationRetryPolicy(delays)
 
 
 def _read_setting(config: Mapping[str, Any] | None, name: str) -> Any:
@@ -135,13 +191,28 @@ def _recovered_entry(result: AnalyticsResult, attempt: int) -> dict[str, Any]:
 class RetryingAnalyticsExecutor:
     """``AnalyticsExecutor`` decorator that repeats a transiently failed execution according to a policy."""
 
-    def __init__(self, delegate, *, policy: AnalyticsRetryPolicy | None = None, sleep: Sleeper | None = None):
+    def __init__(self, delegate, *, policy: AnalyticsRetryPolicy | None = None, sleep: Sleeper | None = None,
+                 prepare_policy: PreparationRetryPolicy | None = None):
         self.delegate = delegate
         self.policy = policy if policy is not None else TransientFailureRetryPolicy()
+        self.prepare_policy = prepare_policy if prepare_policy is not None else PreparationRetryPolicy()
         self._sleep = sleep if sleep is not None else asyncio.sleep
 
     async def prepare(self, request: AnalyticsRequest) -> PreparedAnalyticsExecution:
-        return await self.delegate.prepare(request)
+        """Preflight; only an unreachable database is waited out. Every other error propagates at once."""
+        retry = 0
+        while True:
+            try:
+                return await self.delegate.prepare(request)
+            except AnalyticsUnavailableError:
+                retry += 1
+                if retry > self.prepare_policy.max_retries:
+                    raise
+                delay = self.prepare_policy.delay_seconds(retry)
+                LOG.warning("Analytics preparation could not reach the database (execution=%s); retry %s/%s in %.1fs",
+                            request.execution_id, retry, self.prepare_policy.max_retries, delay)
+                # Cancellation during the wait propagates: no further attempt starts.
+                await self._sleep(delay)
 
     async def execute_prepared(
         self,

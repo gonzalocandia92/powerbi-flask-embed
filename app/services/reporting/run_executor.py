@@ -20,7 +20,7 @@ from typing import Any, Callable, Optional
 from app.services import ai_billing
 from app.services.analytics import (
     AnalyticsBillingLimitExceededError, AnalyticsConfigurationError, AnalyticsModelError,
-    AnalyticsReportNotFoundError,
+    AnalyticsReportNotFoundError, AnalyticsUnavailableError,
 )
 
 from .artifact_service import ArtifactPersistenceError, ArtifactRenderError, ArtifactService
@@ -116,6 +116,8 @@ def _failure(exc: Exception) -> tuple[str, str]:
         return "report_not_found", "El Report seleccionado ya no existe."
     if isinstance(exc, AnalyticsModelError):
         return "model_unavailable", "El modelo o tier elegido no está disponible para esta ejecución."
+    if isinstance(exc, AnalyticsUnavailableError):  # before its base class, AnalyticsConfigurationError
+        return "database_unavailable", "La base de datos no tenía conexiones disponibles. Volvé a intentar en unos minutos."
     if isinstance(exc, AnalyticsConfigurationError):
         return "configuration_error", "La configuración o el pricing del análisis no permiten generar el informe."
     if isinstance(exc, ReportWriterConfigurationError):
