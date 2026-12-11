@@ -273,7 +273,10 @@ def detect_sql_syntax_in_dax(dax_query: str) -> Optional[str]:
     return None
 
 
-MAX_CAPTURED_DAX_RESULTS = 4
+# Successful DAX results kept per turn for report evidence (the newest win past the cap). The evidence extractor
+# has its own per-section limits, so keeping more results never grows the writer's input: it only stops an early
+# query (e.g. the ARS breakdown before its USD twin) from being dropped just because more queries came after it.
+MAX_CAPTURED_DAX_RESULTS = 10
 MAX_CAPTURED_DAX_ROWS = 50
 
 
@@ -2028,7 +2031,9 @@ class AgentOrchestrator:
                     else:
                         consecutive_dax_errors = 0
                         dax_query_used = str(dax_query)
+                        # A re-run returning the same rows adds nothing: keep one copy, in its latest position.
                         if (captured := _captured_dax_result(tool_output)) is not None:
+                            dax_results[:] = [item for item in dax_results if item["rows"] != captured["rows"]]
                             dax_results.append(captured)
                             del dax_results[:-MAX_CAPTURED_DAX_RESULTS]
 
