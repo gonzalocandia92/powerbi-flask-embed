@@ -10,12 +10,17 @@ scope) and ``execution_source="report"``.
 """
 from __future__ import annotations
 
+import logging
+from dataclasses import replace
+
 from app.services.analytics import AnalyticsExecutor, AnalyticsRequest
 
 from .analytics_bridge import section_from_exception, section_from_result
 from .contracts import ReportDefinition, ReportSection
 from .coordinator_contracts import RequestedAnalysis
 from .period_context import analysis_question
+
+LOG = logging.getLogger(__name__)
 
 
 async def run_analysis(
@@ -50,16 +55,16 @@ async def run_analysis(
             "report_section_key": section_key,
         },
     )
+    common = dict(key=section_key, title=title, question=requested_analysis.question, report_run_id=report_run_id,
+                  origin="coordinator", purpose=requested_analysis.purpose,
+                  related_section_keys=tuple(requested_analysis.related_section_keys))
     try:
         result = await analytics.execute(request)
     except Exception as exc:  # noqa: BLE001 -- contained by design, see docstring (includes AnalyticsError)
-        return section_from_exception(
-            key=section_key, title=title, question=requested_analysis.question, exc=exc,
-            report_run_id=report_run_id, origin="coordinator", purpose=requested_analysis.purpose,
-            related_section_keys=tuple(requested_analysis.related_section_keys),
-        )
-    return section_from_result(
-        key=section_key, title=title, question=requested_analysis.question, result=result,
-        report_run_id=report_run_id, origin="coordinator", purpose=requested_analysis.purpose,
-        related_section_keys=tuple(requested_analysis.related_section_keys),
-    )
+        return section_from_exception(exc=exc, **common)
+    try:
+        return section_from_result(result=result, **common)
+    except Exception as exc:  # noqa: BLE001 -- e.g. evidence extraction: same contract, never abort the pipeline
+        LOG.exception("Extra analysis result could not be mapped run=%s key=%s", report_run_id, section_key)
+        # The provider calls already happened: keep their usage so the ledger still records them.
+        return replace(section_from_exception(exc=exc, **common), ai_usage_events=list(result.ai_usage_events))

@@ -137,6 +137,9 @@ def _assemble(config: dict, definition: ReportDefinition, *, writer, writing, re
     coordination_runner = CoordinationRunner(
         resolve_coordinator, analytics_engine,
         record_coordinator_usage=record_coordinator, record_extra_usage=record_extra,
+        # Always (unlike the generator): the coordinator and its extra analyses run in other threads and must never
+        # leave the run's own session unusable for the writes that follow (see CoordinationRunner).
+        analysis_scope=isolated_db_scope,
     )
     execution = build_analysis_execution(analysis_concurrency)
     generator = ReportGenerator(

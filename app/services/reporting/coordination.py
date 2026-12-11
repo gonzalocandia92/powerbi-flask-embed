@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import inspect
 import logging
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
 
@@ -36,6 +37,8 @@ CODE_UNEXPECTED = "report_coordinator_unexpected_error"
 CoordinatorUsageRecorder = Callable[[str, dict[str, Any]], Awaitable[None] | None]
 ExtraAnalysisUsageRecorder = Callable[[ReportSection], Awaitable[None] | None]
 CoordinatorResolver = Callable[[], ReportCoordinator]
+# Context in which the coordinator and each extra analysis run (the factory gives them their own DB session).
+CoordinationScope = Callable[[], AbstractContextManager]
 
 
 @dataclass
@@ -67,27 +70,62 @@ class CoordinationRunner:
         self, resolve_coordinator: CoordinatorResolver, analytics: AnalyticsExecutor, *,
         record_coordinator_usage: CoordinatorUsageRecorder | None = None,
         record_extra_usage: ExtraAnalysisUsageRecorder | None = None,
+        analysis_scope: CoordinationScope | None = None,
     ):
         self._resolve_coordinator = resolve_coordinator
         self.analytics = analytics
         self.record_coordinator_usage = record_coordinator_usage
         self.record_extra_usage = record_extra_usage
+        # The coordinator and each extra analysis run inside this scope; progress is persisted outside it, in the
+        # run's own context. Without it they share the run's DB session from other threads, and a dependency that
+        # breaks that session (a failed flush it swallows) makes the run's next write fail: a coordination step
+        # that is optional then fails the whole run (run c3458484, 2026-12-11).
+        self.analysis_scope = analysis_scope
+
+    def _scope(self) -> AbstractContextManager:
+        return self.analysis_scope() if self.analysis_scope is not None else nullcontext()
 
     async def run(self, draft: ReportDraft, definition: ReportDefinition,
                   *, progress: ReportProgress | None = None) -> CoordinationOutcome:
         outcome = CoordinationOutcome(draft=draft)
+        with self._scope():
+            decision = await self._decide(draft, outcome)
+        if decision is None or decision.action != "run_analysis" or not decision.analyses:
+            return outcome
 
+        analyses = decision.analyses[:MAX_EXTRA_ANALYSES]
+        enriched_sections = list(draft.sections)
+        for index, requested in enumerate(analyses, start=1):
+            with self._scope():
+                section = await run_analysis(
+                    requested, definition=definition, analytics=self.analytics,
+                    report_run_id=draft.report_run_id, section_key=f"extra_{index:03}",
+                )
+                await self._record_extra_usage(outcome, section)
+            enriched_sections.append(section)
+            outcome.extra_sections.append(section)
+            await notify_section(progress, section)
+
+        outcome.draft = ReportDraft(
+            report_run_id=draft.report_run_id, report_id=draft.report_id, name=draft.name,
+            analysis_model_key=draft.analysis_model_key, analysis_service_tier=draft.analysis_service_tier,
+            sections=enriched_sections,
+        )
+        return outcome
+
+    async def _decide(self, draft: ReportDraft, outcome: CoordinationOutcome) -> CoordinatorDecision | None:
+        """Resolve and run the coordinator; ``None`` (with ``outcome.coordinator_error``) on any failure."""
         try:
             coordinator = self._resolve_coordinator()
         except CoordinatorError as exc:
             outcome.coordinator_error = {"code": exc.code, "message": str(exc)}
             LOG.warning("Report coordinator could not be resolved run=%s code=%s",
                        draft.report_run_id, exc.code)
-            return outcome
+            return None
         except Exception:  # noqa: BLE001 - the coordinator is optional: nothing about it may fail the run
             LOG.exception("Report coordinator resolution failed unexpectedly run=%s", draft.report_run_id)
             outcome.coordinator_error = {"code": CODE_UNEXPECTED, "message": "El coordinator no pudo prepararse."}
-            return outcome
+            return None
 
         try:
             coordinator_input = build_coordinator_input(draft)
@@ -95,7 +133,7 @@ class CoordinationRunner:
             LOG.exception("Report coordinator input could not be built run=%s", draft.report_run_id)
             outcome.coordinator_error = {"code": CODE_INVALID_INPUT,
                                          "message": "El borrador no entra en la entrada del coordinator."}
-            return outcome
+            return None
 
         async def on_attempt(attempt: CoordinatorAttempt) -> None:
             outcome.attempts.append(attempt.summary())
@@ -114,41 +152,25 @@ class CoordinationRunner:
             outcome.ran = True
             outcome.coordinator_error = {"code": exc.code, "message": str(exc)}
             LOG.warning("Report coordinator failed safely run=%s code=%s", draft.report_run_id, exc.code)
-            return outcome
+            return None
         except Exception:  # noqa: BLE001 - an unexpected coordinator bug never invalidates the draft
             LOG.exception("Report coordinator failed unexpectedly run=%s", draft.report_run_id)
             outcome.ran = True
             outcome.coordinator_error = {"code": CODE_UNEXPECTED, "message": "El coordinator falló de forma inesperada."}
-            return outcome
+            return None
 
         outcome.ran = True
         outcome.decision = decision
-        if decision.action != "run_analysis" or not decision.analyses:
-            return outcome
+        return decision
 
-        analyses = decision.analyses[:MAX_EXTRA_ANALYSES]
-        enriched_sections = list(draft.sections)
-        for index, requested in enumerate(analyses, start=1):
-            section = await run_analysis(
-                requested, definition=definition, analytics=self.analytics,
-                report_run_id=draft.report_run_id, section_key=f"extra_{index:03}",
-            )
-            enriched_sections.append(section)
-            outcome.extra_sections.append(section)
-            await notify_section(progress, section)
-            if self.record_extra_usage and section.ai_usage_events:
-                try:
-                    recorded = self.record_extra_usage(section)
-                    if inspect.isawaitable(recorded):
-                        await recorded
-                except Exception:
-                    outcome.extra_usage_record_failures += 1
-                    LOG.exception("Extra analysis usage could not be recorded run=%s key=%s",
-                                  draft.report_run_id, section.key)
-
-        outcome.draft = ReportDraft(
-            report_run_id=draft.report_run_id, report_id=draft.report_id, name=draft.name,
-            analysis_model_key=draft.analysis_model_key, analysis_service_tier=draft.analysis_service_tier,
-            sections=enriched_sections,
-        )
-        return outcome
+    async def _record_extra_usage(self, outcome: CoordinationOutcome, section: ReportSection) -> None:
+        if not (self.record_extra_usage and section.ai_usage_events):
+            return
+        try:
+            recorded = self.record_extra_usage(section)
+            if inspect.isawaitable(recorded):
+                await recorded
+        except Exception:
+            outcome.extra_usage_record_failures += 1
+            LOG.exception("Extra analysis usage could not be recorded run=%s key=%s",
+                          section.report_run_id, section.key)

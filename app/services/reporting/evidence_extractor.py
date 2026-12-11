@@ -13,8 +13,9 @@ Shape rules, per result:
                                   by the FIRST text column (no series without a label column).
 
 A period column is recognised by its name (año, mes, periodo, fecha...) AND by every value reading as a period; a
-numeric one (``AñoMes`` = 202511) is then a label, never a series of its own. Only the series label changes: the
-table keeps the raw value.
+numeric one (``AñoMes`` = 202511) is then a label, never a series of its own. A year and a month in two columns
+(``Anio`` = 2025, ``Mes`` = 9 or "Septiembre") are read together as one period (``sep 2025``); neither is a series.
+Only the series label changes: the table keeps the raw value.
 
 Which of these becomes a KPI, a bar chart or prose is decided later by the writer, inside the limits the
 composer gives it.
@@ -40,6 +41,20 @@ _BRACKET = re.compile(r"\[([^\]]+)\]\s*$")
 _PERIOD_HINT = re.compile(r"(a[ñn]o|anio|\bmes|periodo|período|period|fecha|date|month|year|ejercicio)", re.I)
 _ISO_DATE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})(?:[T ]00:00(?::00(?:\.0+)?)?)?$")
 _MONTHS = ("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
+# A year and a month in two columns are ONE period. Column names are matched whole (as slugs), not by hint: a
+# "Cantidad de meses" column holds 1..12 too, and it is a measure.
+_YEAR_COLUMNS = frozenset({"ano", "anio", "anno", "year", "ejercicio"})
+_MONTH_COLUMNS = frozenset({
+    "mes", "month", "n_mes", "no_mes", "nro_mes", "numero_mes", "numero_de_mes", "mes_numero", "mes_nro", "mes_num",
+    "month_number", "month_num", "nombre_mes", "nombre_del_mes", "mes_nombre", "month_name"})
+_MONTH_WORDS = {word: index for index, words in enumerate(zip(
+    _MONTHS,
+    ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre",
+     "noviembre", "diciembre"),
+    ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"),
+    ("january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
+     "november", "december"),
+)) for word in words} | {"setiembre": 8, "sept": 8}
 
 
 def _clean_label(column: str) -> str:
@@ -121,6 +136,61 @@ def _period_labels(label: str, values: list[Any]) -> list[str] | None:
     return out
 
 
+def _month_index(value: Any) -> int | None:
+    """0-based month for ``9`` or ``"Septiembre"`` / ``"sep"`` / ``"September"``; ``None`` for anything else."""
+    if _is_number(value):
+        return int(value) - 1 if float(value).is_integer() and 1 <= value <= 12 else None
+    if isinstance(value, str):
+        return _MONTH_WORDS.get(_slug(value, ""))
+    return None
+
+
+def _year(value: Any) -> int | None:
+    return int(value) if _is_number(value) and float(value).is_integer() and 1900 <= value <= 2100 else None
+
+
+def _year_month_labels(columns: list[str], labels: dict[str, str],
+                       rows: list[dict[str, Any]]) -> tuple[tuple[str, ...], str, list[str]] | None:
+    """``(label columns, label name, row labels)`` when a month column (with or without a year column) labels the rows.
+
+    ``Anio`` = 2025 + ``Mes`` = 9 -> ``sep 2025``; a month alone -> ``sep``. Both columns are the label, so neither
+    becomes a series: read separately, the year labelled every month alike and the month numbers were charted as
+    if they were a measure.
+    """
+    month_column = next((c for c in columns if _slug(labels[c], "") in _MONTH_COLUMNS
+                         and all(_month_index(r.get(c)) is not None for r in rows)), None)
+    if month_column is None:
+        return None
+    months = [_MONTHS[_month_index(r.get(month_column))] for r in rows]
+    year_column = next((c for c in columns if c != month_column and _slug(labels[c], "") in _YEAR_COLUMNS
+                        and all(_year(r.get(c)) is not None for r in rows)), None)
+    if year_column is None:
+        return (month_column,), labels[month_column], months
+    return ((year_column, month_column), f"{labels[year_column]} y {labels[month_column]}",
+            [f"{month} {_year(r.get(year_column))}" for month, r in zip(months, rows)])
+
+
+def _text_label(value: Any) -> str:
+    return str(value or "(sin dato)").strip() or "(sin dato)"
+
+
+def _with_other_dimensions(period: tuple[tuple[str, ...], str, list[str]], columns: list[str], numeric: set[str],
+                           labels: dict[str, str], rows: list[dict[str, Any]]) -> tuple[tuple[str, ...], str, list[str]]:
+    """Add the result's other model columns (``Sucursal[Nombre]``) to a period label, in query column order.
+
+    A branch x month result labelled by the month alone repeats ``sep`` once per branch; ``San Martin · sep`` names
+    the row. Text MEASURES (``[Atípico]``, no table before the bracket) are values, not dimensions: left out.
+    """
+    label_columns, label_name, row_labels = period
+    others = [c for c in columns if c not in numeric and c not in label_columns and not c.lstrip().startswith("[")]
+    if not others:
+        return period
+    parts = sorted([(min(columns.index(c) for c in label_columns), label_name, row_labels)]
+                   + [(columns.index(c), labels[c], [_text_label(r.get(c)) for r in rows]) for c in others])
+    return (label_columns + tuple(others), " y ".join(name for _, name, _ in parts),
+            [" · ".join(values[i] for _, _, values in parts) for i in range(len(rows))])
+
+
 class _Builder:
     def __init__(self) -> None:
         self.facts: list[EvidenceFact] = []
@@ -166,18 +236,20 @@ class _Builder:
                    and all(r.get(c) is None or _is_number(r.get(c)) for r in rows)}
         labels = {c: _clean_label(c) for c in columns}
         self._add_table(rows, kept, numeric, labels, total_rows)
-        period = next(((c, found) for c in columns
-                       if (found := _period_labels(labels[c], [r.get(c) for r in rows])) is not None), None)
+        period = _year_month_labels(columns, labels, rows)
+        if period is None:
+            period = next((((c,), labels[c], found) for c in columns
+                           if (found := _period_labels(labels[c], [r.get(c) for r in rows])) is not None), None)
         if period is not None:
-            label_column, row_labels = period
+            label_columns, label_name, row_labels = _with_other_dimensions(period, columns, numeric, labels, rows)
         else:
             text_columns = [c for c in columns if c not in numeric]
             if not text_columns:
                 return
-            label_column = text_columns[0]
-            row_labels = [str(r.get(label_column) or "(sin dato)").strip() or "(sin dato)" for r in rows]
-        candidates = [(rows, row_labels, label_column, column, labels, total_rows)
-                      for column in columns if column in numeric and column != label_column]
+            label_columns, label_name = (text_columns[0],), labels[text_columns[0]]
+            row_labels = [_text_label(r.get(text_columns[0])) for r in rows]
+        candidates = [(rows, row_labels, label_name, column, labels, total_rows)
+                      for column in columns if column in numeric and column not in label_columns]
         if candidates:
             self._series_candidates.append(candidates)
 
@@ -217,7 +289,7 @@ class _Builder:
             rows=[{keys[c]: _cell(r.get(c)) for c in kept} for r in shown],
             total_rows=total_rows, truncated=truncated))
 
-    def _add_series(self, rows, row_labels, label_column, value_column, labels, total_rows) -> None:
+    def _add_series(self, rows, row_labels, label_name, value_column, labels, total_rows) -> None:
         if len(self.series) >= MAX_SERIES_PER_SECTION:
             self._omitted["series"] += 1
             return
@@ -234,11 +306,11 @@ class _Builder:
         truncated = len(items) > len(shown) or total_rows > len(rows)
         if truncated:
             self.truncations.append(f"series_items: {len(shown)} of {total_rows}")
-        key = _unique(f"{_slug(labels[value_column], 'valor', 24)}_by_{_slug(labels[label_column], 'item', 24)}",
+        key = _unique(f"{_slug(labels[value_column], 'valor', 24)}_by_{_slug(label_name, 'item', 24)}",
                       self._series_keys)
         self.series.append(EvidenceSeries(
-            key=key, title=_clip(f"{labels[value_column]} por {labels[label_column]}", 200),
-            label_field=_clip(labels[label_column], 200), value_field=_clip(labels[value_column], 200), unit=unit,
+            key=key, title=_clip(f"{labels[value_column]} por {label_name}", 200),
+            label_field=_clip(label_name, 200), value_field=_clip(labels[value_column], 200), unit=unit,
             items=shown, total_items=max(total_rows, len(items)), truncated=truncated))
 
     def build(self, results_used: int, rows_seen: int) -> ReportEvidence | None:
