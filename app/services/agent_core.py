@@ -61,6 +61,8 @@ DEFAULT_MAX_SCHEMA_ROUNDS = 3
 DEFAULT_REPORT_MAX_SCHEMA_ROUNDS = 3
 # Anti-loop safety cap for failed schema retrievals per turn (failures never consume the DAX budget).
 DEFAULT_MAX_SCHEMA_FAILURES = 6
+# Failed DAX executions IN A ROW that end the turn; a successful execution resets the count.
+DEFAULT_MAX_CONSECUTIVE_DAX_ERRORS = 7
 DEFAULT_DEBUG_ENABLED = True
 DEFAULT_PROMPT_CACHING_ENABLED = True
 DEFAULT_SCHEMA_CONTEXT_TIMEOUT_SECONDS = 20
@@ -74,7 +76,6 @@ SAFE_TECHNICAL_ERROR_ANSWER = (
     "Disculpa, me encontre con un inconveniente tecnico al procesar los datos. "
     "Por favor, intenta nuevamente mas tarde."
 )
-DAX_ERROR_ATTEMPT_LIMIT = 3
 DAX_SQL_SYNTAX_BLOCKED_MESSAGE = (
     "Consulta bloqueada: no se permite sintaxis SQL en consultas DAX. "
     "Reescribi la consulta usando sintaxis DAX valida con EVALUATE."
@@ -105,6 +106,16 @@ BUDGET_EXHAUSTED_FINAL_INSTRUCTION = (
     "Indica explicitamente que partes de lo pedido no pudieron calcularse y por que. "
     "No inventes ni estimes valores que no surjan de esas consultas."
 )
+TOOL_CALL_SKIPPED_DAX_ERRORS_MESSAGE = "No ejecutada: demasiadas consultas DAX fallidas seguidas en este turno."
+DAX_ERROR_LIMIT_FINAL_INSTRUCTION = (
+    "Fallaron varias consultas DAX seguidas en este turno. No pidas mas herramientas. "
+    "Responde ahora usando solamente los datos de las consultas DAX exitosas de este turno. "
+    "Indica explicitamente que partes de lo pedido no pudieron calcularse. "
+    "No inventes ni estimes valores que no surjan de esas consultas."
+)
+# Recovered-error reasons of a turn that ended with a partial answer built from the DAX data it already had.
+PARTIAL_ANSWER_TOOL_ROUND_LIMIT = "tool_round_limit"
+PARTIAL_ANSWER_DAX_ERROR_LIMIT = "dax_error_limit"
 
 TEMPORAL_CONTEXT_TIMEZONE = ZoneInfo("America/Argentina/Buenos_Aires")
 TEMPORAL_CONTEXT_LOCATION = "Resistencia, Chaco, Argentina"
@@ -316,6 +327,7 @@ class RuntimeSettings:
     max_tool_rounds: int = DEFAULT_MAX_TOOL_ROUNDS
     max_schema_rounds: int = DEFAULT_MAX_SCHEMA_ROUNDS
     max_schema_failures: int = DEFAULT_MAX_SCHEMA_FAILURES
+    max_consecutive_dax_errors: int = DEFAULT_MAX_CONSECUTIVE_DAX_ERRORS
     # Applied to ``source="report"`` executions by the default per-source execution policy.
     report_max_tool_rounds: int = DEFAULT_REPORT_MAX_TOOL_ROUNDS
     report_max_schema_rounds: int = DEFAULT_REPORT_MAX_SCHEMA_ROUNDS
@@ -347,6 +359,7 @@ def build_runtime_settings(config: Optional[Dict[str, Any]] = None) -> RuntimeSe
     max_tool_rounds_raw = _cfg("CHAT_MAX_TOOL_ROUNDS", str(DEFAULT_MAX_TOOL_ROUNDS)) or str(DEFAULT_MAX_TOOL_ROUNDS)
     max_schema_rounds_raw = _cfg("CHAT_MAX_SCHEMA_ROUNDS", str(DEFAULT_MAX_SCHEMA_ROUNDS)) or str(DEFAULT_MAX_SCHEMA_ROUNDS)
     max_schema_failures_raw = _cfg("CHAT_MAX_SCHEMA_FAILURES", str(DEFAULT_MAX_SCHEMA_FAILURES)) or str(DEFAULT_MAX_SCHEMA_FAILURES)
+    max_consecutive_dax_errors_raw = _cfg("CHAT_MAX_CONSECUTIVE_DAX_ERRORS", str(DEFAULT_MAX_CONSECUTIVE_DAX_ERRORS)) or str(DEFAULT_MAX_CONSECUTIVE_DAX_ERRORS)
     report_max_tool_rounds_raw = _cfg("REPORT_MAX_TOOL_ROUNDS", str(DEFAULT_REPORT_MAX_TOOL_ROUNDS)) or str(DEFAULT_REPORT_MAX_TOOL_ROUNDS)
     report_max_schema_rounds_raw = _cfg("REPORT_MAX_SCHEMA_ROUNDS", str(DEFAULT_REPORT_MAX_SCHEMA_ROUNDS)) or str(DEFAULT_REPORT_MAX_SCHEMA_ROUNDS)
     debug_enabled_default = "true" if DEFAULT_DEBUG_ENABLED else "false"
@@ -362,6 +375,7 @@ def build_runtime_settings(config: Optional[Dict[str, Any]] = None) -> RuntimeSe
         max_tool_rounds=int(max_tool_rounds_raw),
         max_schema_rounds=int(max_schema_rounds_raw),
         max_schema_failures=int(max_schema_failures_raw),
+        max_consecutive_dax_errors=max(1, int(max_consecutive_dax_errors_raw)),
         report_max_tool_rounds=int(report_max_tool_rounds_raw),
         report_max_schema_rounds=int(report_max_schema_rounds_raw),
         debug_enabled=_parse_bool(debug_enabled_raw, default=DEFAULT_DEBUG_ENABLED),
@@ -1510,7 +1524,10 @@ class AgentOrchestrator:
         dax_query_used: Optional[str] = None
         dax_results: List[Dict[str, Any]] = []
         last_dax_attempt: Optional[str] = None
-        dax_error_attempts = 0
+        # Failed DAX executions in a row (empty queries included); any successful execution resets it.
+        consecutive_dax_errors = 0
+        max_consecutive_dax_errors = max(1, int(getattr(
+            self.settings, "max_consecutive_dax_errors", DEFAULT_MAX_CONSECUTIVE_DAX_ERRORS)))
         actual_model_used = self.model.physical_model
         had_error = False
         error_message: Optional[str] = None
@@ -1750,21 +1767,34 @@ class AgentOrchestrator:
             )
             return response, None
 
-        async def finalize_on_budget_exhausted(pending_calls: List[Any], answered: List[ToolResult]) -> Dict[str, Any]:
-            """Close the tool loop with one last tool-free answer built only from this turn's successful DAX."""
+        async def finalize_with_retrieved_data(
+            pending_calls: List[Any],
+            answered: List[ToolResult],
+            *,
+            failure_reason: str,
+            failure_message: str,
+            partial_reason: str,
+            partial_message: str,
+            skipped_message: str,
+            final_instruction: str,
+        ) -> Dict[str, Any]:
+            """Close the tool loop with one last tool-free answer built only from this turn's successful DAX.
+
+            Without any successful DAX there is nothing to answer with: the turn fails with ``failure_reason``.
+            """
             if dax_query_used is None:
-                mark_functional_failure("tool_round_limit", "Maximum tool round limit reached")
+                mark_functional_failure(failure_reason, failure_message)
                 return build_turn_result(SAFE_TECHNICAL_ERROR_ANSWER)
 
             # Providers require a result for every tool call of the assistant message.
             answered_ids = {result.call_id for result in answered}
             closing_results = list(answered) + [
-                ToolResult(call.id, TOOL_CALL_SKIPPED_BUDGET_MESSAGE)
+                ToolResult(call.id, skipped_message)
                 for call in pending_calls
                 if call.id not in answered_ids
             ]
             turn_history.append(LLMMessage("tool", tool_results=closing_results))
-            turn_history.append(LLMMessage("user", BUDGET_EXHAUSTED_FINAL_INSTRUCTION))
+            turn_history.append(LLMMessage("user", final_instruction))
             report_stage(STAGE_WRITING_ANSWER)
             # Tools stay defined: Anthropic rejects a history with tool_use blocks and no tools.
             response, error_result = await generate_round("chat-response-final")
@@ -1773,18 +1803,39 @@ class AgentOrchestrator:
             turn_history.append(response.message())
             answer = response.text.strip()
             if response.tool_calls or not answer:
-                mark_functional_failure("tool_round_limit", "Maximum tool round limit reached")
+                mark_functional_failure(failure_reason, failure_message)
                 return build_turn_result(SAFE_TECHNICAL_ERROR_ANSWER)
-            record_recoverable_error(
-                "tool_round_limit",
-                "Tool budget exhausted; answered with the DAX data already retrieved",
-            )
+            record_recoverable_error(partial_reason, partial_message)
             _debug_print(
-                "llm:final:budget_exhausted",
+                f"llm:final:{partial_reason}",
                 {"answer": answer, "tool_rounds": tool_rounds, "dax_rounds": dax_rounds},
                 enabled=settings_debug_enabled,
             )
             return build_turn_result(answer)
+
+        async def finalize_on_budget_exhausted(pending_calls: List[Any], answered: List[ToolResult]) -> Dict[str, Any]:
+            return await finalize_with_retrieved_data(
+                pending_calls, answered,
+                failure_reason="tool_round_limit",
+                failure_message="Maximum tool round limit reached",
+                partial_reason=PARTIAL_ANSWER_TOOL_ROUND_LIMIT,
+                partial_message="Tool budget exhausted; answered with the DAX data already retrieved",
+                skipped_message=TOOL_CALL_SKIPPED_BUDGET_MESSAGE,
+                final_instruction=BUDGET_EXHAUSTED_FINAL_INSTRUCTION,
+            )
+
+        async def finalize_on_dax_error_limit(
+            pending_calls: List[Any], answered: List[ToolResult], failure_reason: str, failure_message: str,
+        ) -> Dict[str, Any]:
+            return await finalize_with_retrieved_data(
+                pending_calls, answered,
+                failure_reason=failure_reason,
+                failure_message=failure_message,
+                partial_reason=PARTIAL_ANSWER_DAX_ERROR_LIMIT,
+                partial_message="Consecutive DAX error limit reached; answered with the DAX data already retrieved",
+                skipped_message=TOOL_CALL_SKIPPED_DAX_ERRORS_MESSAGE,
+                final_instruction=DAX_ERROR_LIMIT_FINAL_INSTRUCTION,
+            )
 
         async def run_schema_tool(call_id: str, question: str) -> str:
             nonlocal schema_rounds, schema_failures, consecutive_schema_failures
@@ -1906,16 +1957,16 @@ class AgentOrchestrator:
 
                     dax_query = tool_input.get("dax_query")
                     if not dax_query or not str(dax_query).strip():
-                        dax_error_attempts += 1
-                        if dax_error_attempts >= DAX_ERROR_ATTEMPT_LIMIT:
-                            mark_functional_failure("dax_query_empty", "DAX query was empty")
-                        else:
-                            record_recoverable_error("dax_query_empty", "DAX query was empty")
+                        consecutive_dax_errors += 1
                         tool_results.append(
                             ToolResult(tool_call.id, "Error interno: El dax_query llego vacio. Probablemente te quedaste sin tokens o la sintaxis JSON fallo. Por favor, se mas conciso.")
                         )
-                        if dax_error_attempts >= DAX_ERROR_ATTEMPT_LIMIT:
-                            return build_turn_result(SAFE_TECHNICAL_ERROR_ANSWER)
+                        if consecutive_dax_errors >= max_consecutive_dax_errors:
+                            if dax_query_used is not None:
+                                record_recoverable_error("dax_query_empty", "DAX query was empty")
+                            return await finalize_on_dax_error_limit(
+                                tool_calls, tool_results, "dax_query_empty", "DAX query was empty")
+                        record_recoverable_error("dax_query_empty", "DAX query was empty")
                         continue
 
                     tool_rounds += 1
@@ -1967,14 +2018,15 @@ class AgentOrchestrator:
                         dax_failure_reason = "dax_execution_exception"
                         tool_output = f"Error tecnico ejecutando DAX: {exc}"
 
+                    dax_error_reason: Optional[str] = None
                     if dax_failure_reason or _tool_output_is_error(tool_output):
-                        dax_error_attempts += 1
-                        reason = dax_failure_reason or "dax_generation_failed"
-                        if dax_error_attempts >= DAX_ERROR_ATTEMPT_LIMIT:
-                            mark_functional_failure(reason, "DAX query execution failed")
-                        else:
-                            record_recoverable_error(reason, "DAX query execution failed")
+                        consecutive_dax_errors += 1
+                        dax_error_reason = dax_failure_reason or "dax_generation_failed"
+                        # Below the limit, or at it with data to answer from, the error was recovered from.
+                        if consecutive_dax_errors < max_consecutive_dax_errors or dax_query_used is not None:
+                            record_recoverable_error(dax_error_reason, "DAX query execution failed")
                     else:
+                        consecutive_dax_errors = 0
                         dax_query_used = str(dax_query)
                         if (captured := _captured_dax_result(tool_output)) is not None:
                             dax_results.append(captured)
@@ -1991,8 +2043,9 @@ class AgentOrchestrator:
                     tool_results.append(
                         ToolResult(tool_call.id, _compact_tool_result_for_model(tool_output))
                     )
-                    if dax_error_attempts >= DAX_ERROR_ATTEMPT_LIMIT:
-                        return build_turn_result(SAFE_TECHNICAL_ERROR_ANSWER)
+                    if dax_error_reason is not None and consecutive_dax_errors >= max_consecutive_dax_errors:
+                        return await finalize_on_dax_error_limit(
+                            tool_calls, tool_results, dax_error_reason, "DAX query execution failed")
 
                 turn_history.append(LLMMessage("tool", tool_results=tool_results))
                 messages = cast(Any, turn_history)
