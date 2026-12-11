@@ -131,6 +131,8 @@ class _Builder:
         self._series_keys: set[str] = set()
         self._table_keys: set[str] = set()
         self._omitted = {"facts": 0, "series": 0, "tables": 0}
+        # Series are chosen at ``build`` time, not as results arrive: one candidate list per multi-row result.
+        self._series_candidates: list[list[tuple]] = []
 
     # ── single row -> facts ──────────────────────────────────────────────────────────────
     def add_single_row(self, row: dict[str, Any]) -> None:
@@ -174,8 +176,28 @@ class _Builder:
                 return
             label_column = text_columns[0]
             row_labels = [str(r.get(label_column) or "(sin dato)").strip() or "(sin dato)" for r in rows]
-        for column in (c for c in columns if c in numeric and c != label_column):
-            self._add_series(rows, row_labels, label_column, column, labels, total_rows)
+        candidates = [(rows, row_labels, label_column, column, labels, total_rows)
+                      for column in columns if column in numeric and column != label_column]
+        if candidates:
+            self._series_candidates.append(candidates)
+
+    def _select_series(self) -> None:
+        """Fill the series slots round-robin across results (the 1st column of each, then the 2nd...).
+
+        First-come allocation let one wide result (six USD columns) take every slot and left the next breakdown
+        (the same per-branch view in ARS) with none. Selection is fair; the kept series stay in result/column order.
+        """
+        sizes = [len(candidates) for candidates in self._series_candidates]
+        chosen: list[tuple[int, int]] = []
+        depth = 0
+        while len(chosen) < MAX_SERIES_PER_SECTION and any(depth < size for size in sizes):
+            for result_index, size in enumerate(sizes):
+                if depth < size and len(chosen) < MAX_SERIES_PER_SECTION:
+                    chosen.append((result_index, depth))
+            depth += 1
+        for result_index, column_index in sorted(chosen):
+            self._add_series(*self._series_candidates[result_index][column_index])
+        self._omitted["series"] += sum(len(c) for c in self._series_candidates) - len(chosen)
 
     def _add_table(self, rows, kept, numeric, labels, total_rows) -> None:
         if len(self.tables) >= MAX_TABLES_PER_SECTION:
@@ -220,6 +242,7 @@ class _Builder:
             items=shown, total_items=max(total_rows, len(items)), truncated=truncated))
 
     def build(self, results_used: int, rows_seen: int) -> ReportEvidence | None:
+        self._select_series()
         for name, count in self._omitted.items():
             if count:
                 self.truncations.append(f"{name}: {count} omitted by limit")
