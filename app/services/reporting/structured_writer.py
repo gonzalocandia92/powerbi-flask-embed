@@ -187,6 +187,8 @@ class LLMStructuredReportWriter:
 
     report_schema_version = "1.2"
     prompt_version = STRUCTURED_WRITER_PROMPT_VERSION
+    # Repair turns after the first answer (each gets the previous answer and only its errors).
+    max_repair_retries = MAX_REPAIR_RETRIES
 
     def __init__(self, runtime, model: ModelConfig, *, cache_scope: CacheScope | None = None):
         self.runtime = runtime
@@ -229,7 +231,7 @@ class LLMStructuredReportWriter:
         messages = [first]
         with _observation(report_run_id):
             errors: list[str] = []
-            for attempt in range(1, MAX_REPAIR_RETRIES + 2):
+            for attempt in range(1, self.max_repair_retries + 2):
                 repair = attempt > 1
                 response, latency_ms = await self._generate(messages)
                 report, errors = self._parse(response.text, composed)
@@ -246,9 +248,10 @@ class LLMStructuredReportWriter:
                         await hooked
                 if report is not None:
                     return report
-                # One repair retry: the invalid output plus only the contract errors.
+                # Repair retry: the invalid output plus only the contract errors.
                 messages = repair_conversation(first, response.text,
                                                _repair_message(errors, self.report_schema_version))
         raise ReportWriterInvalidOutputError(
-            f"El redactor no produjo un FinalReport {self.report_schema_version} válido tras el reintento de reparación.",
+            f"El redactor no produjo un FinalReport {self.report_schema_version} válido tras "
+            f"{self.max_repair_retries} reintento(s) de reparación.",
             errors=errors)

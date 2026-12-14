@@ -19,7 +19,9 @@ from __future__ import annotations
 import asyncio
 
 from app.services import ai_billing
-from app.services.analytics import RetryingAnalyticsExecutor, build_analytics_engine, build_retry_policy
+from app.services.analytics import (
+    RetryingAnalyticsExecutor, build_analytics_engine, build_preparation_retry_policy, build_retry_policy,
+)
 
 from .analysis_execution import build_analysis_execution, resolve_analysis_concurrency
 from .contracts import ReportDefinition
@@ -109,8 +111,10 @@ def _assemble(config: dict, definition: ReportDefinition, *, writer, writing, re
               analytics_engine=None, analysis_concurrency: int = 1) -> ReportPipeline:
     base_analytics = analytics_engine if analytics_engine is not None else build_analytics_engine(config)
     # Transient provider failures repeat the whole question (policy from server config); the generator, the
-    # coordinator's extra analyses and the concurrency strategy only see an ``AnalyticsExecutor``.
-    analytics_engine = RetryingAnalyticsExecutor(base_analytics, policy=build_retry_policy(config))
+    # coordinator's extra analyses and the concurrency strategy only see an ``AnalyticsExecutor``. A preparation
+    # that cannot reach the database is waited out (``REPORT_PREPARE_RETRY_DELAYS``).
+    analytics_engine = RetryingAnalyticsExecutor(base_analytics, policy=build_retry_policy(config),
+                                                 prepare_policy=build_preparation_retry_policy(config))
     report_id = definition.report_id
 
     async def record_usage(section):
@@ -137,6 +141,9 @@ def _assemble(config: dict, definition: ReportDefinition, *, writer, writing, re
     coordination_runner = CoordinationRunner(
         resolve_coordinator, analytics_engine,
         record_coordinator_usage=record_coordinator, record_extra_usage=record_extra,
+        # Always (unlike the generator): the coordinator and its extra analyses run in other threads and must never
+        # leave the run's own session unusable for the writes that follow (see CoordinationRunner).
+        analysis_scope=isolated_db_scope,
     )
     execution = build_analysis_execution(analysis_concurrency)
     generator = ReportGenerator(

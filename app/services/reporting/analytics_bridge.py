@@ -75,12 +75,12 @@ def section_from_result(
 def section_from_exception(
     *, key: str, title: str, question: str, exc: Exception, report_run_id: str,
     origin: str = "definition", purpose: str | None = None,
-    related_section_keys: tuple[str, ...] = (),
+    related_section_keys: tuple[str, ...] = (), failure_reason: str = "execution_failed",
 ) -> ReportSection:
-    """Build a ``had_error`` ``ReportSection`` from an unexpected (non-``AnalyticsError``) failure."""
+    """Build a ``had_error`` ``ReportSection`` from a failure contained to one question."""
     return ReportSection(
         key=key, title=title, question=question,
-        answer="", had_error=True, error_message=str(exc), failure_reason="execution_failed",
+        answer="", had_error=True, error_message=str(exc), failure_reason=failure_reason,
         report_run_id=report_run_id, origin=origin, purpose=purpose,
         related_section_keys=tuple(related_section_keys),
     )

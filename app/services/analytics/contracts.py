@@ -27,6 +27,14 @@ class AnalyticsConfigurationError(AnalyticsError):
     """Raised when the execution request or runtime configuration is invalid."""
 
 
+class AnalyticsUnavailableError(AnalyticsConfigurationError):
+    """The preparation could not reach a dependency (the context database): transient, worth retrying.
+
+    A subclass so consumers that only know ``AnalyticsConfigurationError`` keep treating it as before; a consumer
+    that can wait (Reporting) retries it and, if it persists, fails that one question instead of the whole run.
+    """
+
+
 @dataclass
 class AnalyticsRequest:
     report_id: int

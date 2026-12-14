@@ -10,13 +10,16 @@ from .contracts import (
     AnalyticsReportNotFoundError,
     AnalyticsRequest,
     AnalyticsResult,
+    AnalyticsUnavailableError,
     PreparedAnalyticsExecution,
 )
 from .engine import KlaraAnalyticsEngine, build_analytics_engine
 from .retry import (
     AnalyticsRetryPolicy,
+    PreparationRetryPolicy,
     RetryingAnalyticsExecutor,
     TransientFailureRetryPolicy,
+    build_preparation_retry_policy,
     build_retry_policy,
 )
 from .report_skills import ReportSkillCatalog, list_effective_skills_for_report
@@ -28,8 +31,11 @@ __all__ = [
     "AnalyticsExecutor",
     "AnalyticsFailure",
     "AnalyticsRetryPolicy",
+    "AnalyticsUnavailableError",
+    "PreparationRetryPolicy",
     "RetryingAnalyticsExecutor",
     "TransientFailureRetryPolicy",
+    "build_preparation_retry_policy",
     "build_retry_policy",
     "AnalyticsModelError",
     "AnalyticsReportNotFoundError",

@@ -104,8 +104,9 @@ class ReportWriter(Protocol):  # legacy: ReportDraft -> FinalReport 1.1 (see str
                     on_attempt: WriterAttemptHook | None = None) -> FinalReport: ...
 
 
-# Recovered errors that mean an ``ok`` section answered only part of its question (tool budget exhausted).
-PARTIAL_RESULT_REASONS = frozenset({"tool_round_limit"})
+# Recovered errors that mean an ``ok`` section answered only part of its question (tool budget exhausted,
+# or too many DAX errors in a row): the analytics turn closed with the DAX data it already had.
+PARTIAL_RESULT_REASONS = frozenset({"tool_round_limit", "dax_error_limit"})
 
 
 # ------------------------------------------------------------------------------ prompt

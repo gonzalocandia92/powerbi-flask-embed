@@ -17,9 +17,20 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 MAX_EXTRA_ANALYSES = 2
 MAX_COORDINATOR_ROUNDS = 1
 
+# Size limits of the coordinator's input. Public so ``build_coordinator_input`` fits the draft to them
+# (definition questions have no length limit of their own) instead of repeating the numbers.
+MAX_TITLE_CHARS = 200
+MAX_SHORT_TEXT_CHARS = 1000      # a question, a semantic note
+MAX_ANSWER_CHARS = 8000
+MAX_SECTION_NOTES = 20
+MAX_INPUT_SECTIONS = 50
+MAX_SEMANTIC_CONTEXT = 50
+MAX_ALREADY_ASKED = 50
+
 SectionKey = Annotated[str, Field(min_length=1, max_length=80)]
-ShortText = Annotated[str, Field(min_length=1, max_length=1000)]
+ShortText = Annotated[str, Field(min_length=1, max_length=MAX_SHORT_TEXT_CHARS)]
 MediumText = Annotated[str, Field(min_length=1, max_length=500)]
+Title = Annotated[str, Field(min_length=1, max_length=MAX_TITLE_CHARS)]
 
 
 class _Strict(BaseModel):
@@ -34,12 +45,12 @@ class CoordinatorSection(_Strict):
     internal error detail or DAX may leak through this contract.
     """
     key: SectionKey
-    title: Annotated[str, Field(min_length=1, max_length=200)]
+    title: Title
     question: ShortText
     status: Literal["ok", "failed"]
-    answer: Annotated[str, Field(max_length=8000)] | None = None
-    semantic_notes: Annotated[list[Annotated[str, Field(max_length=1000)]], Field(max_length=20)] = Field(
-        default_factory=list)
+    answer: Annotated[str, Field(max_length=MAX_ANSWER_CHARS)] | None = None
+    semantic_notes: Annotated[list[Annotated[str, Field(max_length=MAX_SHORT_TEXT_CHARS)]],
+                              Field(max_length=MAX_SECTION_NOTES)] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _failed_carries_no_analytical_content(self) -> "CoordinatorSection":
@@ -50,23 +61,26 @@ class CoordinatorSection(_Strict):
 
 class CoordinatorSemanticNote(_Strict):
     """A curated semantic constraint the coordinator must treat as already-explained context."""
-    text: Annotated[str, Field(min_length=1, max_length=1000)]
-    source_section_keys: Annotated[list[SectionKey], Field(max_length=50)] = Field(default_factory=list)
+    text: ShortText
+    source_section_keys: Annotated[list[SectionKey], Field(max_length=MAX_INPUT_SECTIONS)] = Field(
+        default_factory=list)
 
 
 class CoordinatorConstraints(_Strict):
     """Hard limits and already-answered questions, so the coordinator cannot repeat itself."""
     max_extra_analyses: Annotated[int, Field(ge=0, le=MAX_EXTRA_ANALYSES)] = MAX_EXTRA_ANALYSES
     max_coordinator_rounds: Annotated[int, Field(ge=0, le=MAX_COORDINATOR_ROUNDS)] = MAX_COORDINATOR_ROUNDS
-    already_asked_questions: Annotated[list[ShortText], Field(max_length=50)] = Field(default_factory=list)
+    already_asked_questions: Annotated[list[ShortText], Field(max_length=MAX_ALREADY_ASKED)] = Field(
+        default_factory=list)
 
 
 class CoordinatorInput(_Strict):
     """Everything the coordinator receives for one decision round."""
-    report_name: Annotated[str, Field(min_length=1, max_length=200)]
+    report_name: Title
     report_run_id: Annotated[str, Field(min_length=1, max_length=64)]
-    sections: Annotated[list[CoordinatorSection], Field(min_length=1, max_length=50)]
-    semantic_context: Annotated[list[CoordinatorSemanticNote], Field(max_length=50)] = Field(default_factory=list)
+    sections: Annotated[list[CoordinatorSection], Field(min_length=1, max_length=MAX_INPUT_SECTIONS)]
+    semantic_context: Annotated[list[CoordinatorSemanticNote], Field(max_length=MAX_SEMANTIC_CONTEXT)] = Field(
+        default_factory=list)
     constraints: CoordinatorConstraints = Field(default_factory=CoordinatorConstraints)
 
     def ok_section_keys(self) -> set[str]:

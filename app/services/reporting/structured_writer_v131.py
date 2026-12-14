@@ -157,6 +157,19 @@ def _drop_unsupported_provenance(data: dict) -> None:
                     block.pop("source_section_keys", None)
 
 
+def _normalize_section_layouts(data: dict) -> None:
+    """A section with supporting blocks but no layout for them becomes ``feature`` (in place).
+
+    ``standard`` (or no layout) with non-empty ``secondary_blocks`` is a contradiction with one obvious reading: the
+    writer meant a main story plus a supporting rail, which is what ``feature`` is. Fixing it here costs nothing; left
+    to the repair turn it once cost the whole report (the repair moved a block to the rail and forgot the layout).
+    """
+    for item in data.get("items") or ():
+        if (isinstance(item, dict) and item.get("type") == "section" and item.get("secondary_blocks")
+                and item.get("layout", "standard") == "standard"):
+            item["layout"] = "feature"
+
+
 def parse_structured_report_v131(text: str, composed: ComposedReportInput, figures: FigurePolicy = STRICT,
                                  tables: TablePolicy = UNLIMITED) -> tuple[FinalReportV131 | None, list[str]]:
     """Parse -> stamp literal notes -> materialize (cards, chart items) -> schema -> composition + figures + tables."""
@@ -176,6 +189,7 @@ def parse_structured_report(text: str, composed: ComposedReportInput, figures: F
         return None, ["La salida debe ser un objeto JSON."]
     _stamp_literal_notes(data, composed)
     _drop_unsupported_provenance(data)
+    _normalize_section_layouts(data)
     errors = [_clip(error) for error in materialize_visuals_v131(data, composed, figures, chart_labels=chart_labels)]
     if errors:
         return None, errors[:MAX_VALIDATION_ERRORS]
@@ -195,6 +209,9 @@ def parse_structured_report(text: str, composed: ComposedReportInput, figures: F
 class LLMStructuredReportWriterV131(LLMStructuredReportWriter):
     report_schema_version = "1.3.1"
     prompt_version = STRUCTURED_WRITER_PROMPT_VERSION_131
+    # 1.3.x validates against the evidence (refs, figures, tables) as well as the schema: a repair that fixes one
+    # error can surface another, and the fallback report is far worse than one more call.
+    max_repair_retries = 2
 
     def __init__(self, runtime, model, *, cache_scope=None, figures: FigurePolicy = STRICT,
                  tables: TablePolicy = UNLIMITED):
